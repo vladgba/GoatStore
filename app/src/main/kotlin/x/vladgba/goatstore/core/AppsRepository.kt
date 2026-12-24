@@ -148,16 +148,20 @@ class AppsRepository private constructor(private val ctx: Context) {
 
     private fun realInstalledVersion(app: App, info: InstalledInfo?): String? {
         if (info == null) return null
-        return if (app.settings.bool("useVersionCodeAsOSVersion")) info.versionCode.toString() else info.versionName?.trim()
+        return if (VersionPlan.usesVersionCode(app.additionalSettings)) info.versionCode.toString() else info.versionName?.trim()
     }
 
     private fun sourceOf(app: App): AppSource? = runCatching { SourceProvider.getSource(app.url, app.overrideSource) }.getOrNull()
 
     fun isVersionDetectionPossible(app: App, info: InstalledInfo? = installedInfo(app.id)): Boolean {
         val src = sourceOf(app) ?: return false
-        val htmlNoDetect = src is x.vladgba.goatstore.core.sources.HTML && app.settings.str("versionExtractionRegEx").isEmpty()
-        return !htmlNoDetect && VersionService.versionDetectionPossible(
-            app.trackOnly, app.settings.bool("releaseDateAsVersion"), src.versionDetectionDisallowed,
+        val plan = VersionPlan.resolve(src.versionCapabilities, app.additionalSettings)
+        if (!plan.matchingAvailable) return false
+        // A pseudo-version can't be compared. Before the first check with the new settings it is not known yet.
+        val pseudo = app.additionalSettings[VersionKeys.LATEST_IS_PSEUDO]?.let { app.settings.bool(VersionKeys.LATEST_IS_PSEUDO) }
+        if (src.versionCapabilities.html && plan.source != VersionSource.REGEX && pseudo == true) return false
+        return VersionService.versionDetectionPossible(
+            app.trackOnly, false, src.versionDetectionDisallowed,
             realInstalledVersion(app, info), app.installedVersion, app.latestVersion,
             app.settings.bool("naiveStandardVersionDetection") || src.naiveStandardVersionDetection,
         )
@@ -167,8 +171,8 @@ class AppsRepository private constructor(private val ctx: Context) {
     fun reconcile(input: App, info: InstalledInfo? = if (input.isTempId) null else installedInfo(input.id)): App? {
         var app = input
         var modded = false
-        val detection = app.settings.bool("versionDetection")
         val src = sourceOf(app)
+        val detection = src != null && VersionPlan.resolve(src.versionCapabilities, app.additionalSettings).matchingEnabled
         val naive = app.settings.bool("naiveStandardVersionDetection") || (src?.naiveStandardVersionDetection ?: false)
         val real = realInstalledVersion(app, info)
         if (info == null && app.installedVersion != null && !app.trackOnly) {
@@ -179,7 +183,9 @@ class AppsRepository private constructor(private val ctx: Context) {
         val corrected = VersionService.reconcileTrackedVersion(app.installedVersion, real, app.latestVersion, detection, naive)
         if (corrected != null && corrected != app.installedVersion) { app = app.copy(installedVersion = corrected); modded = true }
         if (info != null && detection && !isVersionDetectionPossible(app, info)) {
-            app = app.copy(additionalSettings = app.additionalSettings + ("versionDetection" to false)); modded = true
+            app = app.copy(additionalSettings = VersionPlan.withNotice(VersionPlan.withMatch(app.additionalSettings, InstalledVersionMatch.OFF), VersionKeys.DETECTION, "versionFormatMismatch"))
+            modded = true
+            Logs.info("Could not reconcile version formats for ${app.id}")
         }
         return if (modded) app else null
     }
@@ -195,6 +201,44 @@ class AppsRepository private constructor(private val ctx: Context) {
 
     fun onPackageChanged(pkg: String) {
         _apps.value[pkg]?.let { a -> reconcile(a)?.let { saveApps(listOf(it)) } }
+    }
+
+    fun canSkipLatest(app: App) = VersionService.canSkip(app, settings.hideDowngrades)
+
+    fun toggleSkipLatest(app: App) = saveApps(listOf(app.copy(skippedVersion = if (app.isLatestSkipped) null else app.latestVersion)))
+
+    /** Saves edited per-app settings and refreshes the app, keeping the installed version consistent with the new version source. */
+    suspend fun applyEditedSettings(id: String, url: String, values: Map<String, Any?>) {
+        val app = _apps.value[id] ?: return
+        val src = SourceProvider.getSource(url, app.overrideSource)
+        val caps = src.versionCapabilities
+        val new = VersionPlan.normalizeEdited(app.additionalSettings + values, caps)
+        val oldDate = VersionPlan.sourceOf(caps, app.additionalSettings) == VersionSource.RELEASE_DATE
+        val newDate = VersionPlan.sourceOf(caps, new) == VersionSource.RELEASE_DATE
+        var edited = app.copy(additionalSettings = new, url = url)
+        if (newDate && !oldDate && app.releaseDate != null) {
+            val v = (app.releaseDate * 1000).toString()
+            edited = edited.copy(latestVersion = v, installedVersion = if (app.installedVersion == app.latestVersion) v else app.installedVersion)
+        } else if (oldDate && !newDate) edited = edited.copy(installedVersion = installedInfo(id)?.versionName ?: app.installedVersion)
+        // Start from the version on the device: an old pseudo-version can't be compared and would turn matching off again.
+        if (VersionPlan.matchOf(app.additionalSettings) == InstalledVersionMatch.OFF && VersionPlan.resolve(caps, new).matchingEnabled) {
+            realInstalledVersion(edited, installedInfo(id))?.let { edited = edited.copy(installedVersion = it) }
+        }
+        saveApps(listOf(edited))
+        checkUpdate(id)
+    }
+
+    /** Answers a notice about a version setting that was turned off automatically. */
+    suspend fun answerVersionNotice(id: String, setting: String, retry: Boolean) {
+        val app = _apps.value[id] ?: return
+        val caps = (sourceOf(app) ?: return).versionCapabilities
+        var s = VersionPlan.withoutNotice(app.additionalSettings, setting)
+        if (setting == VersionKeys.EXTRACT_FROM_APK) {
+            s = VersionPlan.withSource(s, if (retry) VersionSource.APK else VersionSource.PSEUDO, caps)
+            if (!retry) s = VersionPlan.withoutNotice(s, VersionKeys.DETECTION)
+        }
+        saveApps(listOf(app.copy(additionalSettings = s)))
+        if (retry) checkUpdate(id)
     }
 
     fun isUpdateable(app: App) = VersionService.isUpdateable(app, settings.hideDowngrades)
@@ -214,7 +258,8 @@ class AppsRepository private constructor(private val ctx: Context) {
             saveApps(listOf(fresh))
             _apps.value[id]
         } catch (t: Throwable) {
-            val counts = t !is RateLimitError
+            val counts = t !is RateLimitError && t !is MinUpdateAgeError && t !is java.net.SocketException &&
+                t !is java.net.UnknownHostException && t !is java.net.SocketTimeoutException && t !is javax.net.ssl.SSLHandshakeException
             saveApps(listOf(app.copy(lastUpdateCheck = System.currentTimeMillis(), lastError = t.message ?: t.javaClass.simpleName, consecutiveFailedChecks = app.consecutiveFailedChecks + if (counts) 1 else 0)))
             Logs.error("Check failed for ${app.finalName}: ${t.message}")
             throw t
@@ -235,9 +280,11 @@ class AppsRepository private constructor(private val ctx: Context) {
             targets.groupBy { a -> runCatching { SourceProvider.getSource(a.url, a.overrideSource) }.getOrNull() }
                 .forEach { (src, l) -> if (src != null) runCatching { src.prefetchUpdateInfo(l) } }
             val sem = Semaphore(4)
-            targets.map { a ->
-                async { sem.withPermit { runCatching { checkUpdate(a.id) }.onFailure { errors[a.id] = it } } }
-            }.awaitAll()
+            withContext(UpdateRequestCache.batch()) {
+                targets.map { a ->
+                    async { sem.withPermit { runCatching { checkUpdate(a.id) }.onFailure { errors[a.id] = it } } }
+                }.awaitAll()
+            }
         } finally { _checking.value = false }
         errors
     }
@@ -248,7 +295,7 @@ class AppsRepository private constructor(private val ctx: Context) {
 
     suspend fun downloadApk(id: String, apkIndex: Int? = null): File = withContext(Dispatchers.IO) {
         var app = _apps.value[id] ?: error("Unknown app $id")
-        if (app.settings.bool("refreshBeforeDownload")) app = checkUpdate(id) ?: app
+        if (app.settings.bool("refreshBeforeDownload") || app.hasPlaceholderApks) app = checkUpdate(id) ?: app
         val apk = (apkIndex?.let { app.apkUrls.getOrNull(it) } ?: app.preferredApk) ?: throw NoApkError()
         val src = SourceProvider.getSource(app.url, app.overrideSource)
         val url = src.assetUrlPrefetchModifier(apk.second, app.url, src.mergedSettings(app.additionalSettings))
@@ -289,6 +336,7 @@ class AppsRepository private constructor(private val ctx: Context) {
     suspend fun downloadAndInstall(id: String, apkIndex: Int? = null, background: Boolean = false): App = withContext(Dispatchers.IO) {
         var app = _apps.value[id] ?: error("Unknown app $id")
         if (app.trackOnly) error("${app.finalName} is track-only")
+        if (background && SilentInstaller.isInUse(ctx, installMode(app), app.id)) throw UpdateHeldError(app.finalName)
         val file = downloadApk(id, apkIndex)
         app = _apps.value[id] ?: app
         try {
@@ -311,13 +359,14 @@ class AppsRepository private constructor(private val ctx: Context) {
                     installed.certHashes.map { it.replace(":", "") }.toSet().intersect(newHashes).isEmpty()
                 ) throw ObtainiumError(Loc.t("Signing certificate differs from the installed app; the update would fail"))
             }
-            val mode = app.settings.strOrNull("installerMode")?.let { runCatching { InstallerMode.valueOf(it.uppercase()) }.getOrNull() } ?: settings.installerMode
+            val mode = installMode(app)
             if (background && mode == InstallerMode.SYSTEM && Build.VERSION.SDK_INT < 31) throw ObtainiumError(Loc.t("Background install needs a silent installer"))
-            if (!background && settings.beforeNewInstallsShareToAppVerifier && installedInfo(app.id) == null) shareToVerifier(file)
+            if (!background && installedInfo(app.id) == null) shareForVerification(file)
             val res = SilentInstaller.installFile(
                 ctx, file, mode, app.settings.str("zippedApkFilterRegEx"),
                 app.settings.bool("shizukuPretendToBeGooglePlay") || settings.shizukuPretendToBeGooglePlay,
                 if (app.settings.bool("shizukuPretendToBeGalaxyStore")) "com.sec.android.app.samsungapps" else null,
+                backgroundUpdateOf = app.id.takeIf { background },
             )
             res.getOrThrow()
             if (mode != InstallerMode.EXTERNAL) {
@@ -331,31 +380,45 @@ class AppsRepository private constructor(private val ctx: Context) {
             saveApps(listOf(app))
             app
         } finally {
-            if (mode(app) != InstallerMode.EXTERNAL) file.delete()
+            if (installMode(app) != InstallerMode.EXTERNAL) file.delete()
         }
     }
 
-    private val verifierPackages = listOf("dev.soupslurpr.appverifier", "com.roundsalmon4.appverifier", "org.privacyguides.verifiedapps", "org.privacyguides.verifiedapps.play")
-
-    /** Shares a freshly downloaded APK (suspends until the share sheet is closed) with an installed AppVerifier / Verified Apps before a new install. */
-    private suspend fun shareToVerifier(file: File) {
-        val pkg = verifierPackages.firstOrNull { installedInfo(it) != null } ?: return
+    /** Lets the user verify a freshly downloaded APK in another app before a new install; suspends until they return. */
+    private suspend fun shareForVerification(file: File) {
+        val mode = settings.verificationShareMode
+        val pkg = when (mode) {
+            VerificationShareMode.NONE -> return
+            VerificationShareMode.ANY_APP -> null
+            VerificationShareMode.VERIFIED_APPS ->
+                listOf("org.privacyguides.verifiedapps", "org.privacyguides.verifiedapps.play").firstOrNull { installedInfo(it) != null } ?: return
+        }
         runCatching {
             val shared = File(ctx.cacheDir, "shared").apply { mkdirs() }
             val target = File(shared, file.name).also { file.copyTo(it, overwrite = true) }
             val uri = androidx.core.content.FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", target)
-            ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                type = "application/vnd.android.package-archive"; setPackage(pkg)
-                putExtra(android.content.Intent.EXTRA_STREAM, uri)
-                addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-            })
+            val mime = "application/vnd.android.package-archive"
+            val intent = if (pkg != null) Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).setPackage(pkg)
+            else Intent.createChooser(Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null)
+            withContext(Dispatchers.Main) {
+                android.widget.Toast.makeText(ctx, Loc.t("Check the app, then return to GoatStore to install it."), android.widget.Toast.LENGTH_LONG).show()
+                ctx.startActivity(intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
             // Wait for the verifier to come to the front, then for the user to return to GoatStore.
             withTimeoutOrNull(5_000) { while (AppContext.foreground) delay(100) }
             if (!AppContext.foreground) withTimeoutOrNull(10 * 60_000L) { while (!AppContext.foreground) delay(300) }
         }.onFailure { Logs.info("Could not share to verifier: ${it.message}") }
     }
 
-    private fun mode(app: App) = app.settings.strOrNull("installerMode")?.let { runCatching { InstallerMode.valueOf(it.uppercase()) }.getOrNull() } ?: settings.installerMode
+    /** Whether [app] can be updated without asking the user. The system installer only allows it for apps GoatStore installed itself. */
+    fun canUpdateSilently(app: App): Boolean = when (installMode(app)) {
+        InstallerMode.EXTERNAL -> false
+        InstallerMode.SYSTEM -> Build.VERSION.SDK_INT >= 31 &&
+            runCatching { ctx.packageManager.getInstallSourceInfo(app.id).installingPackageName }.getOrNull() == ctx.packageName
+        else -> true
+    }
+
+    fun installMode(app: App) = app.settings.strOrNull("installerMode")?.let { runCatching { InstallerMode.valueOf(it.uppercase()) }.getOrNull() } ?: settings.installerMode
 
     suspend fun downloadAndInstallMany(ids: List<String>, background: Boolean = false): Map<String, Throwable> = coroutineScopeIO {
         val errors = java.util.concurrent.ConcurrentHashMap<String, Throwable>()
@@ -372,7 +435,7 @@ class AppsRepository private constructor(private val ctx: Context) {
     }
 
     fun uninstall(id: String) {
-        if (mode(_apps.value[id] ?: return) == InstallerMode.ROOT) { RootShell.uninstall(id); onPackageChanged(id); return }
+        if (installMode(_apps.value[id] ?: return) == InstallerMode.ROOT) { RootShell.uninstall(id); onPackageChanged(id); return }
         ctx.startActivity(Intent(Intent.ACTION_DELETE, Uri.parse("package:$id")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
@@ -401,7 +464,7 @@ class AppsRepository private constructor(private val ctx: Context) {
         }
         val list = (0 until appsArr.length()).mapNotNull { i ->
             runCatching { App.fromJson(appsArr.getJSONObject(i)) }.onFailure { Logs.error("Import entry $i failed: ${it.message}") }.getOrNull()
-        }.map { a -> _apps.value[a.id]?.let { ex -> a.copy(installedVersion = ex.installedVersion) } ?: a.copy(installedVersion = null) }
+        }.map { a -> _apps.value[a.id]?.let { ex -> a.copy(installedVersion = ex.installedVersion) } ?: if (a.trackOnly || a.isVersionPseudo || VersionPlan.matchOf(a.additionalSettings) == InstalledVersionMatch.OFF) a else a.copy(installedVersion = null) }
         saveApps(list)
         if (settingsObj != null && overwriteSettings) settings.importAll(settingsObj)
         return list.size to (settingsObj != null && overwriteSettings)

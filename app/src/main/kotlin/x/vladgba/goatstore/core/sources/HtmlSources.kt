@@ -3,10 +3,18 @@ package x.vladgba.goatstore.core.sources
 import org.json.JSONArray
 import org.json.JSONObject
 import x.vladgba.goatstore.core.APKDetails
+import x.vladgba.goatstore.core.ApkHash
+import x.vladgba.goatstore.core.ApkVersionReader
+import x.vladgba.goatstore.core.ApkVersionUnsupported
+import x.vladgba.goatstore.core.Loc
+import x.vladgba.goatstore.core.Logs
+import x.vladgba.goatstore.core.VersionCapabilities
+import x.vladgba.goatstore.core.VersionKeys
+import x.vladgba.goatstore.core.VersionPlan
+import x.vladgba.goatstore.core.VersionSource
 import x.vladgba.goatstore.core.ApkFilter
 import x.vladgba.goatstore.core.AppNames
 import x.vladgba.goatstore.core.AppSource
-import x.vladgba.goatstore.core.FormDropdown
 import x.vladgba.goatstore.core.FormHeader
 import x.vladgba.goatstore.core.FormItem
 import x.vladgba.goatstore.core.FormSubForm
@@ -24,7 +32,6 @@ import x.vladgba.goatstore.core.ensureAbsoluteUrl
 import x.vladgba.goatstore.core.parseHtml
 import java.net.URI
 import java.net.URLDecoder
-import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Locale
 
@@ -134,13 +141,11 @@ object LinkScraper {
             .filter { it.first.isNotEmpty() }.toMap()
     }
 
+    /** Hash of the first bytes of the file; uses less of it when the server returns varying data. */
     fun partialHash(url: String, headers: Map<String, String>, allowInsecure: Boolean): String {
-        var size = 1 shl 17
-        while (size >= 1 shl 12) {
+        for (size in 1024 downTo 128 step 256) {
             val a = hashRange(url, headers, size, allowInsecure)
-            val b = hashRange(url, headers, size, allowInsecure)
-            if (a == b) return a
-            size -= 1 shl 14
+            if (a == hashRange(url, headers, size, allowInsecure)) return a
         }
         throw NoVersionError()
     }
@@ -149,24 +154,54 @@ object LinkScraper {
         val (conn, finalUrl) = Http.open(url, headers = headers + mapOf("Range" to "bytes=0-$bytes", "Accept-Encoding" to "identity"), allowInsecure = allowInsecure)
         try {
             if (conn.responseCode !in 200..299) throw HttpError(conn.responseCode, finalUrl)
-            val md = MessageDigest.getInstance("SHA-256")
-            conn.inputStream.use { input ->
-                val buf = ByteArray(8192); var left = bytes
-                while (left > 0) { val n = input.read(buf, 0, minOf(buf.size, left)); if (n <= 0) break; md.update(buf, 0, n); left -= n }
-            }
-            return md.digest().joinToString("") { "%02x".format(it) }.take(16)
+            return ApkHash.partial(ApkHash.readPrefix(conn.inputStream, bytes + 1))
         } finally { conn.disconnect() }
     }
 
     fun etag(url: String, headers: Map<String, String>, allowInsecure: Boolean): String? {
         val (conn, _) = Http.open(url, "HEAD", headers, allowInsecure = allowInsecure)
-        try { return conn.getHeaderField("ETag")?.trim('"', 'W', '/') } finally { conn.disconnect() }
+        try { return conn.getHeaderField("ETag")?.ifEmpty { null }?.let { ApkHash.etag(it) } } finally { conn.disconnect() }
     }
 
     fun pseudoVersion(method: String, url: String, headers: Map<String, String>, allowInsecure: Boolean): String = when (method) {
         "ETag" -> etag(url, headers, allowInsecure)?.ifEmpty { null } ?: throw NoVersionError()
         "APKLinkHash" -> url.hashCode().toString()
         else -> partialHash(url, headers, allowInsecure)
+    }
+
+    /** Version of a linked APK plus the settings that record how it was found. */
+    class LinkVersion(val version: String, val settingsUpdates: Map<String, Any?>)
+
+    /**
+     * Applies the version source of HTML-like sources to one APK link. Release-date versions are
+     * filled in later from the details, so they return an empty version here.
+     */
+    fun linkVersion(caps: VersionCapabilities, settings: Map<String, Any?>, url: String, headers: Map<String, String>, regexInput: () -> String): LinkVersion {
+        val s = TypedSettings(settings)
+        val insecure = s.bool("allowInsecure")
+        val method = s.str(VersionKeys.PSEUDO_METHOD).ifEmpty { "partialAPKHash" }
+        fun result(version: String, pseudo: Boolean, updated: Map<String, Any?> = settings) =
+            LinkVersion(version, mapOf(VersionKeys.LATEST_IS_PSEUDO to pseudo, VersionKeys.NOTICES to updated[VersionKeys.NOTICES]))
+        val readable by lazy { VersionPlan.withoutNotice(settings, VersionKeys.EXTRACT_FROM_APK) }
+        when (VersionPlan.sourceOf(caps, settings)) {
+            VersionSource.RELEASE_DATE -> return result("", true)
+            VersionSource.REGEX -> {
+                val v = try { VersionService.extractVersion(s.str(VersionKeys.REGEX), s.str("matchGroupToUse"), regexInput()) } catch (_: NoVersionError) { null }
+                return result(v ?: throw NoVersionError(Loc.t("Version regex didn't match the APK link or page.")), false, readable)
+            }
+            VersionSource.APK -> if (VersionKeys.EXTRACT_FROM_APK !in VersionPlan.notices(settings)) {
+                try {
+                    return result(ApkVersionReader.read(url, headers, insecure, VersionPlan.usesVersionCode(settings)), false, readable)
+                } catch (e: ApkVersionUnsupported) {
+                    Logs.info("Can't read the version from $url (${e.reason}), using a pseudo-version")
+                    // A server without range support already sent enough to hash; no need to ask again.
+                    val known = when (method) { "ETag" -> e.etagHash; "APKLinkHash" -> null; else -> e.partialHash }
+                    return result(known ?: pseudoVersion(method, url, headers, insecure), true, VersionPlan.withNotice(settings, VersionKeys.EXTRACT_FROM_APK, e.reason))
+                }
+            }
+            else -> {}
+        }
+        return result(pseudoVersion(method, url, headers, insecure), true)
     }
 
     private fun parseReleaseText(regex: String?, group: String?, format: String?, text: String): Long? {
@@ -211,6 +246,8 @@ class HTML : AppSource() {
     override val name = "HTML"
     override val id = "HTML"
     override val allowIncludeZips = true
+    override val suppressStandardVersionExtraction = true
+    override val versionCapabilities = VersionCapabilities(html = true, supportsReleaseDate = true, nativeCodeMatching = true)
 
     override val appSettingItems: List<FormItem> = listOf(
         FormHeader("Link options"),
@@ -233,15 +270,17 @@ class HTML : AppSource() {
         FormSwitch("reverseSort", "Take the first link (reverse sort)"),
         FormSwitch("sortByLastLinkSegment", "Sort by only the last segment of the link"),
         FormSwitch("directAPKLink", "Treat the URL itself as the APK link"),
-        FormHeader("Version options"),
-        FormSwitch("versionExtractWholePage", "Apply version extraction regex to entire page"),
-        FormDropdown("defaultPseudoVersioningMethod", "Default pseudo-versioning method", listOf("partialAPKHash" to "Partial APK hash", "APKLinkHash" to "APK link hash", "ETag" to "ETag"), "partialAPKHash"),
-        FormHeader("Release date"),
-        FormText("releaseDateRegEx", "Release date regular expression", isRegex = true),
-        FormText("releaseDateMatchGroup", "Match group for release date"),
-        FormText("releaseDateDateFormat", "Release date format (e.g. yyyy-MM-dd)"),
         FormHeader("Request headers"),
         FormSubForm("requestHeader", "Request header", listOf(FormText("requestHeader", "Request header (Name: value)")), listOf(mapOf("requestHeader" to "User-Agent: ${Http.DEFAULT_UA}"))),
+    )
+
+    override val itemsAfterVersion: List<FormItem> = listOf(
+        FormHeader("Release date"),
+        FormText("releaseDateRegEx", "Release date regular expression", isRegex = true).apply {
+            requiredWhen = { VersionPlan.sourceOf(versionCapabilities, it) == VersionSource.RELEASE_DATE }
+        },
+        FormText("releaseDateMatchGroup", "Match group for release date"),
+        FormText("releaseDateDateFormat", "Release date format (e.g. yyyy-MM-dd)"),
     )
 
     override fun sourceSpecificStandardizeUrl(url: String, forSelection: Boolean): String = url
@@ -285,11 +324,10 @@ class HTML : AppSource() {
         } else links = listOf(current to current)
         val rel = links.last().first
         val relDecoded = runCatching { URLDecoder.decode(rel.replace("+", "%2B"), "UTF-8") }.getOrDefault(rel)
-        var version = VersionService.extractVersion(s.str("versionExtractionRegEx"), s.str("matchGroupToUse"), if (s.bool("versionExtractWholePage")) whole else relDecoded)
-        if (version == null) version = LinkScraper.pseudoVersion(s.str("defaultPseudoVersioningMethod").ifEmpty { "partialAPKHash" }, rel, requestHeaders(settings, rel, true), s.bool("allowInsecure"))
+        val v = LinkScraper.linkVersion(versionCapabilities, settings, rel, requestHeaders(settings, rel, true)) { if (s.bool("versionExtractWholePage")) whole else relDecoded }
         val date = LinkScraper.releaseDate(s.str("releaseDateRegEx"), s.str("releaseDateMatchGroup"), s.str("releaseDateDateFormat"), whole, pageHtml, rel, current)
         val file = runCatching { URI(rel).path.trimEnd('/').substringAfterLast('/') }.getOrNull().orEmpty().ifEmpty { URI(rel).host }
-        return APKDetails(version, listOf("${rel.hashCode()}-$file" to rel), AppNames(URI(standardUrl).host, "App"), releaseDate = date)
+        return APKDetails(v.version, listOf("${rel.hashCode()}-$file" to rel), AppNames(URI(standardUrl).host, "App"), releaseDate = date, settingsUpdates = v.settingsUpdates)
     }
 }
 
@@ -297,12 +335,12 @@ class DirectAPKLink : AppSource() {
     override val name = "Direct APK link"
     override val id = "DirectAPKLink"
     override val versionDetectionDisallowed = true
-    override val excludeCommonSettingKeys = listOf("versionExtractionRegEx", "matchGroupToUse", "versionDetection", "useVersionCodeAsOSVersion", "apkFilterRegEx", "autoApkFilterByArch")
+    override val suppressStandardVersionExtraction = true
+    override val versionCapabilities = VersionCapabilities(directApk = true, matchingDisallowed = true, regexAvailable = false)
+    override val excludeCommonSettingKeys = listOf("versionExtractionRegEx", "matchGroupToUse", "apkFilterRegEx", "autoApkFilterByArch")
     override val appSettingItems: List<FormItem> = listOf(
         FormHeader("Request headers"),
         FormSubForm("requestHeader", "Request header", listOf(FormText("requestHeader", "Request header (Name: value)")), listOf(mapOf("requestHeader" to "User-Agent: ${Http.DEFAULT_UA}"))),
-        FormHeader("Version options"),
-        FormDropdown("defaultPseudoVersioningMethod", "Default pseudo-versioning method", listOf("partialAPKHash" to "Partial APK hash", "ETag" to "ETag"), "partialAPKHash"),
         FormHeader("ZIP options"),
         FormText("zippedApkFilterRegEx", "Filter APKs inside ZIP", isRegex = true),
     )
@@ -317,9 +355,8 @@ class DirectAPKLink : AppSource() {
     override fun requestHeaders(settings: Map<String, Any?>, url: String, forApkDownload: Boolean) = LinkScraper.customHeaders(settings)
 
     override fun getLatestApkDetails(standardUrl: String, settings: Map<String, Any?>): APKDetails {
-        val s = TypedSettings(settings)
-        val v = LinkScraper.pseudoVersion(s.str("defaultPseudoVersioningMethod").ifEmpty { "partialAPKHash" }, standardUrl, requestHeaders(settings, standardUrl, true), s.bool("allowInsecure"))
+        val v = LinkScraper.linkVersion(versionCapabilities, settings, standardUrl, requestHeaders(settings, standardUrl, true)) { standardUrl }
         val file = URI(standardUrl).path.substringAfterLast('/')
-        return APKDetails(v, listOf(file to standardUrl), AppNames(URI(standardUrl).host, file.substringBeforeLast('.')))
+        return APKDetails(v.version, listOf(file to standardUrl), AppNames(URI(standardUrl).host, file.substringBeforeLast('.')), settingsUpdates = v.settingsUpdates)
     }
 }

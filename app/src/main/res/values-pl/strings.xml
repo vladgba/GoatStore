@@ -510,4 +510,16 @@
         <item quantity="many">Zbyt wiele żądań (limit API) - spróbuj ponownie za %d minut</item>
         <item quantity="other">Zbyt wiele żądań (limit API) - spróbuj ponownie za %d minut</item>
     </plurals>
+    <string name="version_regex_283d">RegEx do wyodrębniania wersji</string>
+    <string name="match_group_e33a">Używana grupa dopasowania dla RegExu wersji</string>
+    <string name="search_the_whole_page_d38d">Zastosuj RegEx wyodrębniania wersji do całej strony</string>
+    <string name="reconcile_with_installed_app_cccc">Compare with installed app</string>
+    <string name="reconcile_using_d221">Compare using</string>
+    <string name="request_header_689f">Nagłówek żądania</string>
+    <string name="installed_version_comparison_is_8987">Version detection off</string>
+    <string name="couldn_t_compare_the_source_vers_1ef0">Couldn\'t match installed and source versions.</string>
+    <string name="retry_6327">Spróbuj ponownie</string>
+    <string name="remove_from_goatstore_0210">Usuń z GoatStore</string>
+    <string name="uninstall_from_device_644a">Odinstaluj z urządzenia</string>
+    <string name="a_version_setting_needs_attentio_d2c6">A version setting was turned off automatically</string>
 </resources>

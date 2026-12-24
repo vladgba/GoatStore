@@ -19,6 +19,8 @@ data class APKDetails(
     val isArchived: Boolean? = null,
     val newerReleasesFilteredOut: Int? = null,
     val iconUrl: String? = null,
+    /** Per-app settings the source changed while checking; null removes a key. */
+    val settingsUpdates: Map<String, Any?> = emptyMap(),
 )
 
 /**
@@ -54,6 +56,8 @@ data class App(
     val newerReleasesFilteredOut: Int? = null,
     val updateHealthEnabled: Boolean = true,
     val updateHealthDismissedVersion: String? = null,
+    /** The user chose not to be offered this version. */
+    val skippedVersion: String? = null,
     // GoatStore extensions (ignored by Obtainium on import)
     val iconUrl: String? = null,
     val lastError: String? = null,
@@ -66,7 +70,15 @@ data class App(
     val hasPendingRepoRename: Boolean get() = !pendingRepoRenameUrl.isNullOrEmpty()
     val isTempId: Boolean get() = Regex("^[0-9]+$").matches(id) || Regex("^[0-9a-f]{12}$").matches(id)
     val isVersionPseudo: Boolean
-        get() = trackOnly || (installedVersion != null && !settings.bool("versionDetection"))
+        get() = trackOnly || usesReleaseDateVersion || usesPseudoVersionOnly ||
+            if (additionalSettings[VersionKeys.LATEST_IS_PSEUDO] != null) settings.bool(VersionKeys.LATEST_IS_PSEUDO)
+            else installedVersion != null && VersionPlan.matchOf(additionalSettings) == InstalledVersionMatch.OFF
+    val usesReleaseDateVersion: Boolean
+        get() = settings.strOrNull(VersionKeys.SOURCE)?.let { it == VersionSource.RELEASE_DATE.key } ?: settings.bool("releaseDateAsVersion")
+    val usesPseudoVersionOnly: Boolean get() = settings.str(VersionKeys.SOURCE) == VersionSource.PSEUDO.key
+    /** Added without a successful check; the real download links are not known yet. */
+    val hasPlaceholderApks: Boolean get() = apkUrls.firstOrNull()?.second == "placeholder"
+    val isLatestSkipped: Boolean get() = skippedVersion != null && skippedVersion == latestVersion
     val preferredApk: Pair<String, String>?
         get() = apkUrls.getOrNull(preferredApkIndex) ?: apkUrls.lastOrNull()
 
@@ -98,6 +110,7 @@ data class App(
         put("newerReleasesFilteredOut", newerReleasesFilteredOut ?: JSONObject.NULL)
         put("updateHealthEnabled", updateHealthEnabled)
         put("updateHealthDismissedVersion", updateHealthDismissedVersion ?: JSONObject.NULL)
+        put("skippedVersion", skippedVersion ?: JSONObject.NULL)
         put("iconUrl", iconUrl ?: JSONObject.NULL)
         put("lastError", lastError ?: JSONObject.NULL)
         put("addedAt", addedAt)
@@ -144,6 +157,7 @@ data class App(
                 newerReleasesFilteredOut = if (o.isNull("newerReleasesFilteredOut") || !o.has("newerReleasesFilteredOut")) null else o.optInt("newerReleasesFilteredOut"),
                 updateHealthEnabled = o.optBoolean("updateHealthEnabled", true),
                 updateHealthDismissedVersion = optStr("updateHealthDismissedVersion"),
+                skippedVersion = optStr("skippedVersion"),
                 iconUrl = optStr("iconUrl"),
                 lastError = optStr("lastError"),
                 addedAt = o.optLong("addedAt", System.currentTimeMillis()),
@@ -222,21 +236,21 @@ fun jsonToMap(o: JSONObject): Map<String, Any?> {
 }
 
 /** Type-safe accessor over additionalSettings, tolerant to string/bool/number mixes. */
-class TypedSettings(private val m: Map<String, Any?>) {
-    fun str(key: String): String = when (val v = m[key]) {
+class TypedSettings(val raw: Map<String, Any?>) {
+    fun str(key: String): String = when (val v = raw[key]) {
         null -> ""
         is String -> v
         else -> v.toString()
     }
     fun strOrNull(key: String): String? = str(key).takeIf { it.isNotEmpty() }
-    fun bool(key: String, default: Boolean = false): Boolean = when (val v = m[key]) {
+    fun bool(key: String, default: Boolean = false): Boolean = when (val v = raw[key]) {
         null -> default
         is Boolean -> v
         is String -> v.equals("true", true)
         is Number -> v.toInt() != 0
         else -> default
     }
-    fun int(key: String, default: Int = 0): Int = when (val v = m[key]) {
+    fun int(key: String, default: Int = 0): Int = when (val v = raw[key]) {
         is Number -> v.toInt()
         is String -> v.toIntOrNull() ?: default
         else -> default

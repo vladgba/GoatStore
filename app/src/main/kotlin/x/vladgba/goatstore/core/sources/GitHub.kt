@@ -23,7 +23,10 @@ import x.vladgba.goatstore.core.RateLimitError
 import x.vladgba.goatstore.core.Settings
 import x.vladgba.goatstore.core.SourceProvider
 import x.vladgba.goatstore.core.TypedSettings
+import x.vladgba.goatstore.core.VersionCapabilities
+import x.vladgba.goatstore.core.VersionPlan
 import x.vladgba.goatstore.core.VersionService
+import x.vladgba.goatstore.core.VersionSource
 import x.vladgba.goatstore.core.parseIsoDate
 import x.vladgba.goatstore.core.urlEncode
 import java.net.URI
@@ -47,6 +50,8 @@ fun compareAlphaNumeric(a: String, b: String): Int {
  * Each release is a JSONObject with GitHub's field names.
  */
 object GitReleaseSelector {
+    private val versionCapabilities = VersionCapabilities(supportsReleaseTitle = true, supportsReleaseDate = true)
+
     val releaseFormItems: List<FormItem> = listOf(
         FormHeader("Release options"),
         FormSwitch("includePrereleases", "Include prereleases"),
@@ -66,7 +71,6 @@ object GitReleaseSelector {
             "date",
         ),
         FormSwitch("useLatestAssetDateAsReleaseDate", "Use latest asset upload as release date"),
-        FormSwitch("releaseTitleAsVersion", "Use release title as version string"),
     )
 
     private fun tag(r: JSONObject) = r.optString("tag_name").ifEmpty { r.optString("name") }
@@ -153,6 +157,7 @@ object GitReleaseSelector {
         val titleRe = s.strOrNull("filterReleaseTitlesByRegEx")?.let { Regex(it) }
         val notesRe = s.strOrNull("filterReleaseNotesByRegEx")?.let { Regex(it) }
         val fallback = s.bool("fallbackToOlderReleases", true)
+        val useTitle = VersionPlan.sourceOf(versionCapabilities, s.raw) == VersionSource.RELEASE_TITLE
         val includeZips = s.bool("includeZips")
         for ((i, r) in releases.withIndex()) {
             if (!fallback && i > skipped) break
@@ -174,7 +179,7 @@ object GitReleaseSelector {
             val apkAssets = all.filter { AppSource.isApkOrContainer(it.first, includeZips) }
             val apks = ApkFilter.filter(apkAssets, s.str("apkFilterRegEx"), s.bool("invertAPKFilter"))
             if (apks.isEmpty() && !s.bool("trackOnly")) { userFiltered++; continue }
-            val version = if (s.bool("releaseTitleAsVersion")) title else tag(r)
+            val version = if (useTitle) title else tag(r)
             if (version.isBlank()) throw NoVersionError()
             all += extraAssets(r, version)
             return Sel(r, apks, all, userFiltered, version)
@@ -187,6 +192,9 @@ class GitHub : AppSource() {
     override var hosts = listOf("github.com")
     override val name = "GitHub"
     override val id = "GitHub"
+    override val supportsReleaseTitleVersionSource = true
+    override val versionSourceStandardLabel = "release tag"
+    override val shareUpdateRequests = true
     override val appIdInferIsOptional = true
     override val showReleaseDateAsVersionToggle = true
     override val allowIncludeZips = true

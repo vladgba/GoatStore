@@ -502,4 +502,16 @@
         <item quantity="one">Πάρα πολλά αιτήματα (περιορισμός ρυθμού) - δοκιμάστε ξανά σε %d λεπτό</item>
         <item quantity="other">Πάρα πολλά αιτήματα (περιορισμός ρυθμού) - δοκιμάστε ξανά σε %d λεπτά</item>
     </plurals>
+    <string name="version_regex_283d">Κανονική έκφραση εξαγωγής συμβολοσειράς έκδοσης</string>
+    <string name="match_group_e33a">Ομάδα αντιστοίχισης για εξαγωγή συμβολοσειράς έκδοσης με RegEx</string>
+    <string name="search_the_whole_page_d38d">Εφαρμογή της κανονικής έκφρασης εξαγωγής συμβολοσειράς έκδοσης σε ολόκληρη τη σελίδα</string>
+    <string name="reconcile_with_installed_app_cccc">Compare with installed app</string>
+    <string name="reconcile_using_d221">Compare using</string>
+    <string name="request_header_689f">Κεφαλίδα αιτήματος</string>
+    <string name="installed_version_comparison_is_8987">Version detection off</string>
+    <string name="couldn_t_compare_the_source_vers_1ef0">Couldn\'t match installed and source versions.</string>
+    <string name="retry_6327">Επανάληψη</string>
+    <string name="remove_from_goatstore_0210">Αφαίρεση από το GoatStore</string>
+    <string name="uninstall_from_device_644a">Απεγκατάσταση από τη συσκευή</string>
+    <string name="a_version_setting_needs_attentio_d2c6">A version setting was turned off automatically</string>
 </resources>

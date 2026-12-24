@@ -7,6 +7,20 @@ package x.vladgba.goatstore.core
  */
 sealed class FormItem(open val key: String, open val label: String) {
     abstract fun defaultValue(): Any?
+
+    /** Hides the item depending on the other values of the form; null means always visible. */
+    var visibleWhen: ((Map<String, Any?>) -> Boolean)? = null
+    /** Makes a text field mandatory depending on the other values of the form. */
+    var requiredWhen: ((Map<String, Any?>) -> Boolean)? = null
+    /** Explanation shown below the item (an English source string), or null. */
+    var subtitle: ((Map<String, Any?>) -> String?)? = null
+    /** Replaces [label] depending on the other values of the form. */
+    var labelWhen: ((Map<String, Any?>) -> String)? = null
+    /** The default is only shown in forms and is not written to new apps. */
+    var omitDefault = false
+
+    fun isVisible(values: Map<String, Any?>) = visibleWhen?.invoke(values) ?: true
+    fun isRequired(values: Map<String, Any?>) = (this is FormText && required) || requiredWhen?.invoke(values) == true
 }
 
 data class FormText(
@@ -69,7 +83,7 @@ fun subFormRows(raw: Any?): List<Map<String, Any?>> = (raw as? List<*>).orEmpty(
 }
 
 fun List<FormItem>.defaultValues(): Map<String, Any?> =
-    filter { it !is FormHeader }.associate { it.key to it.defaultValue() }
+    filter { it !is FormHeader && !it.omitDefault }.associate { it.key to it.defaultValue() }
 
 fun regexError(value: String): String? {
     if (value.isEmpty()) return null
@@ -78,9 +92,10 @@ fun regexError(value: String): String? {
 
 fun validateForm(items: List<FormItem>, values: Map<String, Any?>): String? {
     for (item in items) {
+        if (!item.isVisible(values)) continue
         if (item is FormText) {
             val v = values[item.key]?.toString().orEmpty()
-            if (item.required && v.isBlank()) return "${item.label} is required"
+            if (item.isRequired(values) && v.isBlank()) return "${item.label} is required"
             if (item.isRegex) regexError(v)?.let { return "${item.label}: $it" }
         } else if (item is FormSubForm) {
             for (row in subFormRows(values[item.key])) validateForm(item.items, row)?.let { return it }

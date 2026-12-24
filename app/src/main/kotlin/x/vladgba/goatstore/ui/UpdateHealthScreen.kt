@@ -51,8 +51,9 @@ fun UpdateHealthScreen(repo: AppsRepository, onOpen: (String) -> Unit, onBack: (
 
     // Reasons computed as if the app were not ignored, so the ignored list can still show why it was flagged.
     fun rawReasons(a: App) = UpdateHealth.reasons(a.copy(updateHealthEnabled = true, updateHealthDismissedVersion = null), s)
-    val detected = apps.values.filter { UpdateHealth.reasons(it, s).isNotEmpty() }.sortedBy { it.finalName.lowercase() }
-    val ignored = apps.values.filter { a ->
+    val shown = tick.let { apps.values.filter { !UpdateHealth.isHidden(it, s) } }
+    val detected = shown.filter { UpdateHealth.reasons(it, s).isNotEmpty() }.sortedBy { it.finalName.lowercase() }
+    val ignored = shown.filter { a ->
         !a.disabled && !a.hasPendingRepoRename && rawReasons(a).isNotEmpty() &&
             (!a.updateHealthEnabled || (a.updateHealthDismissedVersion != null && a.updateHealthDismissedVersion == a.latestVersion))
     }.sortedBy { it.finalName.lowercase() }
@@ -70,6 +71,9 @@ fun UpdateHealthScreen(repo: AppsRepository, onOpen: (String) -> Unit, onBack: (
                         DropdownField("Failed checks threshold", counts, s.updateHealthFailedChecksCount.toString()) { s.updateHealthFailedChecksCount = it.toInt(); bump() }
                         DropdownField("Filtered releases threshold", counts, s.updateHealthFilteredReleasesCount.toString()) { s.updateHealthFilteredReleasesCount = it.toInt(); bump() }
                         SwitchRow("Archived repository check", s.updateHealthArchivedEnabled) { s.updateHealthArchivedEnabled = it; bump() }
+                        SwitchRow("Flag apps without an expected signing certificate hash", s.updateHealthMissingCertHashEnabled) { s.updateHealthMissingCertHashEnabled = it; bump() }
+                        SwitchRow("Flag apps whose filters leave more than one APK", s.updateHealthMultipleApksEnabled) { s.updateHealthMultipleApksEnabled = it; bump() }
+                        SwitchRow("Hide non-installed apps", s.updateHealthHideNonInstalled) { s.updateHealthHideNonInstalled = it; bump() }
                         SwitchRow("Show update health indicator", s.showUpdateHealthIndicator) { s.showUpdateHealthIndicator = it; bump() }
                     }
                 }

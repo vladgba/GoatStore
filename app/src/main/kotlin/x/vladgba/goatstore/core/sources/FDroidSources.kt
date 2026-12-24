@@ -7,6 +7,7 @@ import android.util.JsonToken
 import org.json.JSONArray
 import org.json.JSONObject
 import x.vladgba.goatstore.core.APKDetails
+import x.vladgba.goatstore.core.ApkFilter
 import x.vladgba.goatstore.core.AppNames
 import x.vladgba.goatstore.core.AppSource
 import x.vladgba.goatstore.core.FormHeader
@@ -15,11 +16,11 @@ import x.vladgba.goatstore.core.FormSwitch
 import x.vladgba.goatstore.core.FormText
 import x.vladgba.goatstore.core.Http
 import x.vladgba.goatstore.core.HttpError
-import x.vladgba.goatstore.core.InvalidUrlError
 import x.vladgba.goatstore.core.NoReleasesError
 import x.vladgba.goatstore.core.NoVersionError
 import x.vladgba.goatstore.core.ObtainiumError
 import x.vladgba.goatstore.core.TypedSettings
+import x.vladgba.goatstore.core.VersionPlan
 import x.vladgba.goatstore.core.stripTags
 import x.vladgba.goatstore.core.urlEncode
 import java.io.InputStreamReader
@@ -64,7 +65,6 @@ object FDroidApi {
             val html = src.getText(nativecodePageUrl, settings)
             // Each package version block lists "Added on <date>" and native code.
             val blocks = html.split("package-version-header").drop(1)
-            val abis = Build.SUPPORTED_ABIS.toList()
             val codeToAbi = mutableMapOf<Long, List<String>>()
             for (b in blocks) {
                 val code = Regex("""versionCode[^0-9]*(\d+)""").find(b)?.groupValues?.get(1)?.toLongOrNull()
@@ -76,10 +76,7 @@ object FDroidApi {
                 }
             }
             if (s.bool("autoApkFilterByArch") && choices.size > 1 && codeToAbi.isNotEmpty()) {
-                for (abi in abis) {
-                    val f = choices.filter { codeToAbi[it.optLong("versionCode")]?.contains(abi) == true }
-                    if (f.isNotEmpty()) { choices = f; break }
-                }
+                choices = ApkFilter.bestForDevice(choices) { codeToAbi[it.optLong("versionCode")].orEmpty() }
             }
         }
         if (choices.size > 1) {
@@ -87,7 +84,7 @@ object FDroidApi {
             else if (trySuggested && suggested != null) choices.filter { it.optLong("versionCode") == suggested }.takeIf { it.isNotEmpty() }?.let { choices = it }
         }
         if (choices.isEmpty()) throw NoReleasesError()
-        val finalVersion = if (s.bool("useVersionCodeAsOSVersion")) choices.first().optLong("versionCode").toString() else v
+        val finalVersion = if (VersionPlan.usesVersionCode(settings)) choices.first().optLong("versionCode").toString() else v
         val urls = choices.map { "${apkPrefix}_${it.optLong("versionCode")}.apk" }.distinct()
         return APKDetails(finalVersion, AppSource.apkUrlsFromUrls(urls), AppNames(sourceName, URI(standardUrl).path.trimEnd('/').substringAfterLast('/')), releaseDate = releaseDate)
     }
@@ -98,17 +95,19 @@ class FDroid : AppSource() {
     override val name = "F-Droid"
     override val id = "FDroid"
     override val canSearch = true
+    override val naiveStandardVersionDetection = true
+    override val nativeVersionCodeMatching = true
     override val inferAppIdFromUrlPath = true
     override val appSettingItems = FDroidApi.versionItems
 
     override fun sourceSpecificStandardizeUrl(url: String, forSelection: Boolean): String {
-        var u = url
-        Regex("^https?://(www\\.)?${sourceRegex(hosts)}/+[^/]+/+packages/+[^/]+", RegexOption.IGNORE_CASE).find(u)?.let {
-            u = "https://${URI(it.value).host}/packages/${URI(u).path.split('/').last { s -> s.isNotBlank() }}"
-        }
-        return Regex("^https?://(www\\.)?${sourceRegex(hosts)}/+packages/+[^/]+", RegexOption.IGNORE_CASE).find(u)?.value
-            ?: throw InvalidUrlError(name)
+        // Every spelling (www, language prefix, trailing parts) becomes the one canonical address.
+        val page = regexMatches(url, hosts, "(www\\.)?", "/+(?:[^/?#]+/+)?packages/+[^/?#]+", name)
+        return "https://${hosts.first()}/packages/${page.substringAfterLast('/')}/"
     }
+
+    override fun standardizeUrl(url: String): String =
+        if (hostIdenticalDespiteAnyChange) sourceSpecificStandardizeUrl(preStandardizeUrl(url), false) else super.standardizeUrl(url)
 
     override fun getLatestApkDetails(standardUrl: String, settings: Map<String, Any?>): APKDetails {
         val appId = tryInferringAppId(standardUrl, settings) ?: throw NoReleasesError()
@@ -175,6 +174,7 @@ class FDroidRepo : AppSource() {
     override val canSearch = true
     override val neverAutoSelect = true
     override val showReleaseDateAsVersionToggle = true
+    override val nativeVersionCodeMatching = true
     override val appSettingItems: List<FormItem> = listOf(
         FormHeader("App identifier"),
         FormText("appIdOrName", "App ID or name", hint = "Repos can contain multiple apps", required = true),
@@ -324,8 +324,11 @@ class FDroidRepo : AppSource() {
         if (!s.bool("pickHighestVersionCode") && s.bool("trySelectingSuggestedVersionCode", true) && e.suggestedCode != null) {
             candidates.firstOrNull { it.code == e.suggestedCode }?.let { chosen = it }
         }
-        val sameVersion = candidates.filter { it.name == chosen.name }
-        val version = if (s.bool("useVersionCodeAsOSVersion")) chosen.code.toString() else chosen.name
+        // Newest build per architecture; the list is sorted by version code.
+        var sameVersion = candidates.filter { it.name == chosen.name }.distinctBy { it.nativecode.sorted() }
+        if (s.bool("autoApkFilterByArch", true)) sameVersion = ApkFilter.bestForDevice(sameVersion) { it.nativecode }
+        if (chosen !in sameVersion) chosen = sameVersion.first()
+        val version = if (VersionPlan.usesVersionCode(settings)) chosen.code.toString() else chosen.name
         return APKDetails(
             version,
             (if (s.bool("pickHighestVersionCode")) listOf(chosen) else sameVersion).map { it.file.substringAfterLast('/') to "${idx.baseUrl}/${it.file}" },

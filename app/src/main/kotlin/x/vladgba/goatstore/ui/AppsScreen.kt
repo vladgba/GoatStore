@@ -1,5 +1,9 @@
 package x.vladgba.goatstore.ui
 
+import x.vladgba.goatstore.core.VersionPlan
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.saveable.rememberSaveable
 import x.vladgba.goatstore.core.Loc
 import x.vladgba.goatstore.R
 import androidx.compose.ui.res.stringResource
@@ -155,6 +159,13 @@ fun AppsScreen(repo: AppsRepository, onOpen: (String) -> Unit, toast: (String) -
             GroupByMode.SOURCE -> list.groupBy { sourceName(it) }.toSortedMap().toList()
         }
     }
+    // Wait for the apps to be loaded, otherwise there are no groups to collapse yet.
+    var collapseDone by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(apps.isNotEmpty()) {
+        if (collapseDone || apps.isEmpty()) return@LaunchedEffect
+        if (s.collapseGroupsOnStartup) collapsed.addAll(groups.map { it.first }.filter { it.isNotEmpty() && it !in collapsed })
+        collapseDone = true
+    }
     val updatesCount = apps.values.count { repo.isUpdateable(it) && !it.trackOnly }
     val selApps = selected.mapNotNull { apps[it] }
 
@@ -247,24 +258,12 @@ fun AppsScreen(repo: AppsRepository, onOpen: (String) -> Unit, toast: (String) -
 
     if (showFilter) FilterDialog(filter, apps.values.flatMap { it.categories }.distinct().sorted(), apps.values.map { sourceName(it) }.distinct().sorted(), { showFilter = false; sortVersion++ }) { filter = it }
     if (categorize) CategoryPickerDialog(selApps.flatMap { it.categories }.toSet(), { categorize = false }) { cats ->
-        repo.saveApps(selApps.map { it.copy(categories = cats.toList()) }); categorize = false
+        repo.saveApps(selApps.map { it.copy(categories = cats.toList()) }); selected.clear(); categorize = false
     }
     removeCandidate?.let { a ->
-        AlertDialog(
-            onDismissRequest = { removeCandidate = null },
-            title = { Text(Loc.t("Remove %1\$s?", a.finalName)) },
-            text = { Text(stringResource(R.string.it_will_no_longer_be_tracked_the_d7c9)) },
-            confirmButton = { TextButton({ repo.removeApps(listOf(a.id)); removeCandidate = null }) { Text(stringResource(R.string.remove_1063)) } },
-            dismissButton = { TextButton({ removeCandidate = null }) { Text(stringResource(R.string.cancel_ea47)) } },
-        )
+        RemoveAppsDialog(repo, listOf(a), { removeCandidate = null }) {}
     }
-    if (confirmDelete) AlertDialog(
-        onDismissRequest = { confirmDelete = false },
-        title = { Text(Loc.t("Remove %1\$s apps?", selected.size)) },
-        text = { Text(stringResource(R.string.they_will_no_longer_be_tracked_i_1bc4)) },
-        confirmButton = { TextButton({ repo.removeApps(selected.toList()); selected.clear(); confirmDelete = false }) { Text(stringResource(R.string.remove_1063)) } },
-        dismissButton = { TextButton({ confirmDelete = false }) { Text(stringResource(R.string.cancel_ea47)) } },
-    )
+    if (confirmDelete) RemoveAppsDialog(repo, selApps, { confirmDelete = false }) { selected.clear() }
 }
 
 fun share(ctx: Context, text: String) {
@@ -295,6 +294,7 @@ private fun AppRow(
                         if (a.pinned) Icon(Icons.Default.PushPin, Loc.t("Pinned"), Modifier.size(14.dp))
                         Text(a.finalName, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (healthIssue) Icon(Icons.Default.Warning, Loc.t("Update health issue"), Modifier.size(14.dp).padding(start = 2.dp), tint = MaterialTheme.colorScheme.error)
+                        if (VersionPlan.activeNotices(a).isNotEmpty()) Icon(Icons.Outlined.Info, Loc.t("A version setting needs attention"), Modifier.size(14.dp).padding(start = 2.dp), tint = MaterialTheme.colorScheme.tertiary)
                     }
                     Text("by ${a.finalAuthor}", style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     val status = when {

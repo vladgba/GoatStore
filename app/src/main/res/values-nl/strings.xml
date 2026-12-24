@@ -502,4 +502,16 @@
         <item quantity="one">Te veel verzoeken (aantal beperkt) - opnieuw proberen over %d minuut</item>
         <item quantity="other">Te veel verzoeken (aantal beperkt) - opnieuw proberen over %d minuten</item>
     </plurals>
+    <string name="version_regex_283d">Reguliere expressie voor versie-extractie</string>
+    <string name="match_group_e33a">Overeenkomende groep om te gebruiken voor de reguliere expressie voor versie-extractie</string>
+    <string name="search_the_whole_page_d38d">De reguliere expressie voor versie-extractie toepassen op de hele pagina</string>
+    <string name="reconcile_with_installed_app_cccc">Compare with installed app</string>
+    <string name="reconcile_using_d221">Compare using</string>
+    <string name="request_header_689f">Verzoekkoptekst</string>
+    <string name="installed_version_comparison_is_8987">Version detection off</string>
+    <string name="couldn_t_compare_the_source_vers_1ef0">Couldn\'t match installed and source versions.</string>
+    <string name="retry_6327">Opnieuw proberen</string>
+    <string name="remove_from_goatstore_0210">Uit GoatStore verwijderen</string>
+    <string name="uninstall_from_device_644a">Van apparaat verwijderen</string>
+    <string name="a_version_setting_needs_attentio_d2c6">A version setting was turned off automatically</string>
 </resources>

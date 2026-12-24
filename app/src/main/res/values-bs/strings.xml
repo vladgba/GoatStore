@@ -502,4 +502,16 @@
         <item quantity="one">Previše zahtjeva (ograničen broj zahteva) - pokušajte ponovo za %d minutu</item>
         <item quantity="other">Previše zahtjeva (ograničena cijena) - pokušajte ponovo za %d min.</item>
     </plurals>
+    <string name="version_regex_283d">RegEx ekstrakcija verzije</string>
+    <string name="match_group_e33a">Podudarite grupu za upotrebu</string>
+    <string name="search_the_whole_page_d38d">Primjenite Regex ekstrakciju verzije na cijelu stranicu</string>
+    <string name="reconcile_with_installed_app_cccc">Compare with installed app</string>
+    <string name="reconcile_using_d221">Compare using</string>
+    <string name="request_header_689f">Zaglavlje zahtjeva</string>
+    <string name="installed_version_comparison_is_8987">Version detection off</string>
+    <string name="couldn_t_compare_the_source_vers_1ef0">Couldn\'t match installed and source versions.</string>
+    <string name="retry_6327">Pokušaj ponovo</string>
+    <string name="remove_from_goatstore_0210">Ukloni iz GoatStorea</string>
+    <string name="uninstall_from_device_644a">Deinstaliraj s uređaja</string>
+    <string name="a_version_setting_needs_attentio_d2c6">A version setting was turned off automatically</string>
 </resources>

@@ -3,6 +3,9 @@ package x.vladgba.goatstore.ui
 import x.vladgba.goatstore.core.Loc
 import x.vladgba.goatstore.R
 import androidx.compose.ui.res.stringResource
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -19,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -53,12 +57,16 @@ import x.vladgba.goatstore.core.AppsRepository
 import x.vladgba.goatstore.core.Settings
 import x.vladgba.goatstore.core.SourceProvider
 import x.vladgba.goatstore.core.UpdateHealth
+import x.vladgba.goatstore.core.App
+import x.vladgba.goatstore.core.VersionKeys
+import x.vladgba.goatstore.core.VersionPlan
+import x.vladgba.goatstore.core.defaultValues
 import x.vladgba.goatstore.core.validateForm
 import x.vladgba.goatstore.installer.ExternalInstaller
 import java.text.DateFormat
 import java.util.Date
 
-@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun AppDetailScreen(repo: AppsRepository, id: String, onBack: () -> Unit, toast: (String) -> Unit) {
     val ctx = LocalContext.current
@@ -96,7 +104,12 @@ fun AppDetailScreen(repo: AppsRepository, id: String, onBack: () -> Unit, toast:
             navigationIcon = { IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, Loc.t("Back")) } },
         )
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            val launchable = remember(installedInfo) { installedInfo != null && ctx.packageManager.getLaunchIntentForPackage(app.id) != null }
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                    .then(if (launchable) Modifier.clickable(onClickLabel = Loc.t("Open")) { repo.launch(id) } else Modifier),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 AppIcon(app, Modifier.size(64.dp).clip(RoundedCornerShape(14.dp)))
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
@@ -104,8 +117,18 @@ fun AppDetailScreen(repo: AppsRepository, id: String, onBack: () -> Unit, toast:
                     Text("by ${app.finalAuthor}", style = MaterialTheme.typography.bodyMedium)
                     Text(app.id, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+                if (launchable) Row(
+                    Modifier.padding(start = 8.dp).background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Default.PlayArrow, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                    Text(Loc.t("Open"), color = MaterialTheme.colorScheme.onSecondaryContainer, style = MaterialTheme.typography.labelLarge)
+                }
             }
-            Text(Loc.t("Latest: %1\$s", app.latestVersion), fontWeight = FontWeight.SemiBold)
+            Text(Loc.t("Latest: %1\$s", app.latestVersion) + if (app.isLatestSkipped) " (${Loc.t("skipped")})" else "", fontWeight = FontWeight.SemiBold)
+            VersionNotices(app) { setting, retry ->
+                scope.launch { runCatching { repo.answerVersionNotice(id, setting, retry) }.onFailure { toast(it.message ?: Loc.t("Check failed")) } }
+            }
             Text(Loc.t("Installed: %1\$s", app.installedVersion ?: Loc.t("Not installed")) + (installedInfo?.let { Loc.t(" (device reports %1\$s, code %2\$s)", it.versionName, it.versionCode) } ?: ""))
             app.releaseDate?.let { Text(Loc.t("Released: %1\$s", DateFormat.getDateTimeInstance().format(Date(it)))) }
             app.lastUpdateCheck?.let { Text(Loc.t("Last checked: %1\$s", DateFormat.getDateTimeInstance().format(Date(it))), style = MaterialTheme.typography.bodySmall) }
@@ -139,9 +162,11 @@ fun AppDetailScreen(repo: AppsRepository, id: String, onBack: () -> Unit, toast:
                 }
                 if (app.trackOnly || app.isVersionPseudo || updateable) OutlinedButton({ repo.markUpdated(listOf(id), true) }) { Text(stringResource(R.string.mark_updated_66e1)) }
                 if (app.installedVersion != null && installedInfo == null) OutlinedButton({ repo.markUpdated(listOf(id), false) }) { Text(stringResource(R.string.mark_not_installed_d2f5)) }
+                if (repo.canSkipLatest(app)) OutlinedButton({ repo.toggleSkipLatest(app) }, enabled = !busy) {
+                    Text(if (app.isLatestSkipped) Loc.t("Stop skipping this version") else Loc.t("Skip this version"))
+                }
                 OutlinedButton({ scope.launch { runCatching { repo.checkUpdate(id) }.onSuccess { toast(Loc.t("Checked")) }.onFailure { toast(it.message ?: Loc.t("Check failed")) } } }) { Text(stringResource(R.string.check_now_2c87)) }
                 if (installedInfo != null) {
-                    OutlinedButton({ if (!repo.launch(id)) toast(Loc.t("App has no launcher")) }) { Text(stringResource(R.string.open_c3bf)) }
                     OutlinedButton({ repo.uninstall(id) }) { Text(stringResource(R.string.uninstall_a27d)) }
                 }
                 if (app.apkUrls.size > 1) OutlinedButton({ pickApk = true }) { Text(stringResource(R.string.choose_apk_d7e0)) }
@@ -158,6 +183,22 @@ fun AppDetailScreen(repo: AppsRepository, id: String, onBack: () -> Unit, toast:
                 }) { Text(stringResource(R.string.download_and_share_apk_f494)) }
                 (app.releaseUrl ?: source?.changeLogPageFromStandardUrl(app.url))?.let { u -> OutlinedButton({ openSiteUrl(ctx, u) }) { Text(stringResource(R.string.release_page_8000)) } }
                 OutlinedButton({ confirmRemove = true }) { Text(stringResource(R.string.remove_1063)) }
+            }
+            installedInfo?.certHashes?.takeIf { it.isNotEmpty() }?.let { hashes ->
+                HorizontalDivider()
+                Text(Loc.t("Signing certificate SHA-256 (tap to share, hold to copy)"), fontWeight = FontWeight.Bold)
+                hashes.forEach { h ->
+                    Text(
+                        h, style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.fillMaxWidth().combinedClickable(
+                            onClick = { share(ctx, "${app.id}\n$h") },
+                            onLongClick = {
+                                ctx.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText(app.id, h))
+                                toast(Loc.t("Copied"))
+                            },
+                        ).padding(vertical = 4.dp),
+                    )
+                }
             }
             app.settings.strOrNull("about")?.let {
                 HorizontalDivider(); Text(stringResource(R.string.about_8f7f), fontWeight = FontWeight.Bold); Text(it)
@@ -193,15 +234,9 @@ fun AppDetailScreen(repo: AppsRepository, id: String, onBack: () -> Unit, toast:
         dismissButton = { TextButton({ pickApk = false }) { Text(stringResource(R.string.close_d3d2)) } },
     )
     if (categorize) CategoryPickerDialog(app.categories.toSet(), { categorize = false }) { repo.saveApps(listOf(app.copy(categories = it.toList()))); categorize = false }
-    if (confirmRemove) AlertDialog(
-        onDismissRequest = { confirmRemove = false },
-        title = { Text(Loc.t("Remove %1\$s?", app.finalName)) },
-        text = { Text(stringResource(R.string.the_app_will_no_longer_be_tracke_b089)) },
-        confirmButton = { TextButton({ confirmRemove = false; repo.removeApps(listOf(id)); onBack() }) { Text(stringResource(R.string.remove_1063)) } },
-        dismissButton = { TextButton({ confirmRemove = false }) { Text(stringResource(R.string.cancel_ea47)) } },
-    )
+    if (confirmRemove) RemoveAppsDialog(repo, listOf(app), { confirmRemove = false }) { removed -> if (removed) onBack() }
     if (editSettings && source != null) {
-        var values by remember { mutableStateOf(source.allAppSettingItems.let { items -> items.filter { it.key.isNotEmpty() }.associate { it.key to it.defaultValue() } } + app.additionalSettings) }
+        var values by remember { mutableStateOf(source.allAppSettingItems.defaultValues() + VersionPlan.seedForm(app.additionalSettings, source.versionCapabilities)) }
         var url by remember { mutableStateOf(app.url) }
         AlertDialog(
             onDismissRequest = { editSettings = false },
@@ -218,13 +253,63 @@ fun AppDetailScreen(repo: AppsRepository, id: String, onBack: () -> Unit, toast:
                     val err = validateForm(source.allAppSettingItems, values)
                     if (err != null) { toast(err); return@TextButton }
                     val changedUrl = url.trim() != app.url
-                    repo.saveApps(listOf(app.copy(additionalSettings = values, url = url.trim())))
                     editSettings = false
-                    scope.launch { runCatching { repo.checkUpdate(id) }.onFailure { toast(it.message ?: Loc.t("Check failed")) } }
+                    scope.launch { runCatching { repo.applyEditedSettings(id, url.trim(), values) }.onFailure { toast(it.message ?: Loc.t("Check failed")) } }
                     if (changedUrl) toast(Loc.t("URL changed"))
                 }) { Text(stringResource(R.string.save_c9cc)) }
             },
             dismissButton = { TextButton({ editSettings = false }) { Text(stringResource(R.string.cancel_ea47)) } },
         )
     }
+}
+
+/** Explains version settings that were turned off automatically and offers the way back. */
+@Composable
+private fun VersionNotices(app: App, onAnswer: (setting: String, retry: Boolean) -> Unit) {
+    VersionPlan.activeNotices(app).keys.forEach { setting ->
+        val extraction = setting == VersionKeys.EXTRACT_FROM_APK
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp)) {
+                Text(Loc.t(if (extraction) "Can't read version from APK" else "Installed-version comparison is off"), fontWeight = FontWeight.SemiBold)
+                Text(
+                    if (extraction) Loc.t("Using %1\$s as a fallback.", Loc.t(VersionPlan.pseudoMethodLabel(app.additionalSettings)))
+                    else Loc.t("Couldn't compare the source version with the installed app's version, so comparison was turned off."),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Row {
+                    TextButton({ onAnswer(setting, false) }) { Text(if (extraction) Loc.t("Switch to pseudo-version only") else Loc.t("Keep off")) }
+                    if (extraction) TextButton({ onAnswer(setting, true) }) { Text(Loc.t("Retry")) }
+                }
+            }
+        }
+    }
+}
+
+/** Asks whether to stop tracking [apps], uninstall them, or both. */
+@Composable
+fun RemoveAppsDialog(repo: AppsRepository, apps: List<App>, onDismiss: () -> Unit, onDone: (removed: Boolean) -> Unit) {
+    val s = Settings.current
+    val installed = remember(apps) { apps.filter { !it.trackOnly && repo.installedInfo(it.id) != null } }
+    var remove by remember { mutableStateOf(s.removeDialogRemoveEntryDefault || installed.isEmpty()) }
+    var uninstall by remember { mutableStateOf(s.removeDialogUninstallDefault) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(apps.singleOrNull()?.let { Loc.t("Remove %1\$s?", it.finalName) } ?: Loc.t("Remove %1\$s apps?", apps.size)) },
+        text = {
+            Column {
+                CheckRow(Loc.t("Remove from GoatStore"), remove) { remove = it }
+                if (installed.isNotEmpty()) CheckRow(Loc.t("Uninstall from device"), uninstall) { uninstall = it }
+            }
+        },
+        confirmButton = {
+            TextButton({
+                // Uninstall first: how to do it depends on the app's own settings.
+                if (uninstall) installed.forEach { repo.uninstall(it.id) }
+                if (remove) repo.removeApps(apps.map { it.id })
+                onDismiss()
+                onDone(remove)
+            }, enabled = remove || (uninstall && installed.isNotEmpty())) { Text(stringResource(R.string.remove_1063)) }
+        },
+        dismissButton = { TextButton(onDismiss) { Text(stringResource(R.string.cancel_ea47)) } },
+    )
 }

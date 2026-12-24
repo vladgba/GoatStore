@@ -19,9 +19,9 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import x.vladgba.goatstore.core.AppsRepository
 import x.vladgba.goatstore.core.BgGuardMode
-import x.vladgba.goatstore.core.InstallerMode
 import x.vladgba.goatstore.core.Logs
 import x.vladgba.goatstore.core.Settings
+import x.vladgba.goatstore.core.UpdateHeldError
 
 /** Background update checks (and silent installs), port of Obtainium's bgUpdateCheck. */
 class UpdateCheckWorker : JobService() {
@@ -84,9 +84,8 @@ class UpdateCheckWorker : JobService() {
             val apps = repo.apps.value.values
             val updateable = apps.filter { repo.isUpdateable(it) && !it.settings.bool("skipUpdateNotifications") }
             val newlyFound = updateable.filter { before[it.id]?.latestVersion != it.latestVersion || !repo.isUpdateable(before[it.id] ?: it) }
-            val silentCapable = s.installerMode != InstallerMode.SYSTEM && s.installerMode != InstallerMode.EXTERNAL
-            val toInstall = if (s.enableBackgroundUpdates && allowUpdates && silentCapable) {
-                updateable.filter { !it.trackOnly && !it.settings.bool("exemptFromBackgroundUpdates") && it.installedVersion != null }
+            val toInstall = if (s.enableBackgroundUpdates && allowUpdates) {
+                updateable.filter { !it.trackOnly && !it.settings.bool("exemptFromBackgroundUpdates") && it.installedVersion != null && repo.canUpdateSilently(it) }
             } else emptyList()
             val installErrors = if (toInstall.isNotEmpty()) repo.downloadAndInstallMany(toInstall.map { it.id }, background = true) else emptyMap()
             val installed = toInstall.filter { it.id !in installErrors }
@@ -94,7 +93,9 @@ class UpdateCheckWorker : JobService() {
             val pending = newlyFound.filter { it.id !in installed.map { i -> i.id } }
             if (pending.isNotEmpty()) Notifications.updatesAvailable(ctx, pending.map { it.finalName to it.latestVersion })
             if (errors.isNotEmpty()) Notifications.checkErrors(ctx, errors.mapKeys { repo.apps.value[it.key]?.finalName ?: it.key })
-            if (installErrors.isNotEmpty()) Notifications.installErrors(ctx, installErrors.mapKeys { repo.apps.value[it.key]?.finalName ?: it.key })
+            // Updates held back because the app is in use are not errors; the next check tries them again.
+            val failed = installErrors.filterValues { it !is UpdateHeldError }
+            if (failed.isNotEmpty()) Notifications.installErrors(ctx, failed.mapKeys { repo.apps.value[it.key]?.finalName ?: it.key })
             Logs.info("Background check finished: ${updateable.size} updates, ${installed.size} installed, ${errors.size} errors")
         }
 

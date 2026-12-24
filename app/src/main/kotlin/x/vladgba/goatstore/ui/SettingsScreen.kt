@@ -41,6 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import x.vladgba.goatstore.core.ActionBannerMode
+import x.vladgba.goatstore.core.AppFont
 import x.vladgba.goatstore.core.AppListDensity
 import x.vladgba.goatstore.core.BgGuardMode
 import x.vladgba.goatstore.core.ColourSchemeMode
@@ -49,6 +50,7 @@ import x.vladgba.goatstore.core.InstallerMode
 import x.vladgba.goatstore.core.Settings
 import x.vladgba.goatstore.core.SourceProvider
 import x.vladgba.goatstore.core.ThemeMode
+import x.vladgba.goatstore.core.VerificationShareMode
 import x.vladgba.goatstore.data.AppDatabase
 import x.vladgba.goatstore.installer.SilentInstaller
 import x.vladgba.goatstore.model.FDroidRepo
@@ -93,7 +95,11 @@ fun SettingsScreen(onThemeChanged: () -> Unit, onOpenLogs: () -> Unit, toast: (S
         sw("Verify signing certificate matches the installed app", s.verifySigningCertHashes) { s.verifySigningCertHashes = it }
         sw("Show error when an update would be a downgrade", s.showAppDowngradeError) { s.showAppDowngradeError = it }
         sw("Download and install in parallel", s.parallelDownloads) { s.parallelDownloads = it }
-        sw("Share new APKs with AppVerifier / Verified Apps before installing", s.beforeNewInstallsShareToAppVerifier) { s.beforeNewInstallsShareToAppVerifier = it }
+        key(tick) {
+            DropdownField("Share apps for verification with", VerificationShareMode.entries.map { it.key to it.label }, s.verificationShareMode.key) { k ->
+                s.verificationShareMode = VerificationShareMode.entries.first { it.key == k }; bump()
+            }
+        }
         sw("Skip confirmation for bulk updates", s.skipBulkUpdateConfirmation) { s.skipBulkUpdateConfirmation = it }
 
         section("Updates")
@@ -103,7 +109,7 @@ fun SettingsScreen(onThemeChanged: () -> Unit, onOpenLogs: () -> Unit, toast: (S
                 s.updateIntervalMinutes = it.toInt(); UpdateCheckWorker.schedule(ctx, true); bump()
             }
         }
-        sw("Install updates in the background (silent installers only)", s.enableBackgroundUpdates) { s.enableBackgroundUpdates = it }
+        sw("Install updates in the background", s.enableBackgroundUpdates, "The system installer can only do this for apps that GoatStore installed, on Android 12 or newer. Apps in use are updated later.") { s.enableBackgroundUpdates = it }
         key(tick) {
             DropdownField("When not on Wi-Fi, block", BgGuardMode.entries.map { it.name to it.label }, s.bgUpdatesOnWiFiOnly.name) { s.bgUpdatesOnWiFiOnly = BgGuardMode.valueOf(it); bump() }
             DropdownField("When not charging, block", BgGuardMode.entries.map { it.name to it.label }, s.bgUpdatesWhileChargingOnly.name) { s.bgUpdatesWhileChargingOnly = BgGuardMode.valueOf(it); bump() }
@@ -145,6 +151,8 @@ fun SettingsScreen(onThemeChanged: () -> Unit, onOpenLogs: () -> Unit, toast: (S
             DropdownField("Warn when newer releases are filtered out", counts, s.updateHealthFilteredReleasesCount.toString()) { s.updateHealthFilteredReleasesCount = it.toInt(); bump() }
         }
         sw("Warn when the repository is archived", s.updateHealthArchivedEnabled) { s.updateHealthArchivedEnabled = it }
+        sw("Flag apps without an expected signing certificate hash", s.updateHealthMissingCertHashEnabled) { s.updateHealthMissingCertHashEnabled = it }
+        sw("Flag apps whose filters leave more than one APK", s.updateHealthMultipleApksEnabled) { s.updateHealthMultipleApksEnabled = it }
         OutlinedButton(onOpenHealth) { Text(stringResource(R.string.open_update_health_page_1fb6)) }
 
         section("Security")
@@ -165,12 +173,14 @@ fun SettingsScreen(onThemeChanged: () -> Unit, onOpenLogs: () -> Unit, toast: (S
         key(tick) {
             DropdownField("Colour scheme", ColourSchemeMode.entries.map { it.name to it.label }, s.colourSchemeMode.name) { s.colourSchemeMode = ColourSchemeMode.valueOf(it); bump(); onThemeChanged() }
         }
-        sw("Use system font", s.useSystemFont) { s.useSystemFont = it; onThemeChanged() }
+        key(tick) {
+            DropdownField("App font", AppFont.entries.map { it.key to it.label }, s.appFont.key) { k -> s.appFont = AppFont.entries.first { it.key == k }; bump(); onThemeChanged() }
+        }
         sw("Highlight touch targets", s.highlightTouchTargets) { s.highlightTouchTargets = it }
         sw("Always use the phone layout", s.alwaysUsePhoneLayout) { s.alwaysUsePhoneLayout = it; onThemeChanged() }
         sw("Disable swipe actions on app rows", s.disableSwipeActions) { s.disableSwipeActions = it }
         sw("Tactile feedback", s.tactileFeedbackEnabled) { s.tactileFeedbackEnabled = it }
-        key(tick) {
+        if (s.colourSchemeMode != ColourSchemeMode.MONOCHROME) key(tick) {
             val colors = listOf(0xFF6438B5, 0xFF1565C0, 0xFF2E7D32, 0xFFC62828, 0xFFEF6C00, 0xFF00838F, 0xFFAD1457).map { it.toInt() }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 colors.forEach { c ->
@@ -182,6 +192,8 @@ fun SettingsScreen(onThemeChanged: () -> Unit, onOpenLogs: () -> Unit, toast: (S
         sw("Pin apps with updates to the top", s.pinUpdates) { s.pinUpdates = it }
         sw("Move not-installed apps to the bottom", s.buryNonInstalled) { s.buryNonInstalled = it }
         sw("Collapse groups on startup", s.collapseGroupsOnStartup) { s.collapseGroupsOnStartup = it }
+        sw("When removing an app, \"Remove from GoatStore\" starts on", s.removeDialogRemoveEntryDefault) { s.removeDialogRemoveEntryDefault = it }
+        sw("When removing an app, \"Uninstall from device\" starts on", s.removeDialogUninstallDefault) { s.removeDialogUninstallDefault = it }
         sw("Hide the track-only warning", s.hideTrackOnlyWarning) { s.hideTrackOnlyWarning = it }
         OutlinedButton({ editCategories = true }) { Text(stringResource(R.string.edit_categories_e3ea)) }
 

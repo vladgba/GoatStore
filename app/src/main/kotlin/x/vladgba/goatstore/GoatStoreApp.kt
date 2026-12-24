@@ -5,6 +5,7 @@ import x.vladgba.goatstore.core.AppContext
 import x.vladgba.goatstore.core.AppsRepository
 import x.vladgba.goatstore.core.Logs
 import x.vladgba.goatstore.core.Settings
+import x.vladgba.goatstore.installer.SilentInstaller
 import x.vladgba.goatstore.worker.UpdateCheckWorker
 
 class GoatStoreApp : Application() {
@@ -15,7 +16,9 @@ class GoatStoreApp : Application() {
         x.vladgba.goatstore.core.PinStore.init(this)
         Logs.init(this)
         migrateLegacySettings()
-        AppsRepository.get(this)
+        val repo = AppsRepository.get(this)
+        Settings.current.migrateLegacyVerifier { listOf("dev.soupslurpr.appverifier", "com.roundsalmon4.appverifier").any { repo.installedInfo(it) != null } }
+        runCatching { SilentInstaller.abandonStaleSessions(this) }
         runCatching { UpdateCheckWorker.schedule(this) }
     }
 

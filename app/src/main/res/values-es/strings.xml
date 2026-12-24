@@ -501,4 +501,16 @@
         <item quantity="one">Muchas peticiones (limitado); pruebe de nuevo en %d minuto</item>
         <item quantity="other">Muchas peticiones (limitado); pruebe de nuevo en %d minutos</item>
     </plurals>
+    <string name="version_regex_283d">Versión de extracción RegEx</string>
+    <string name="match_group_e33a">Grupo a usar para versión de extracción RegEx</string>
+    <string name="search_the_whole_page_d38d">Aplicar la versión de extracción RegEx a la página entera</string>
+    <string name="reconcile_with_installed_app_cccc">Compare with installed app</string>
+    <string name="reconcile_using_d221">Compare using</string>
+    <string name="request_header_689f">Encabezado de solicitud</string>
+    <string name="installed_version_comparison_is_8987">Version detection off</string>
+    <string name="couldn_t_compare_the_source_vers_1ef0">Couldn\'t match installed and source versions.</string>
+    <string name="retry_6327">Reintentar</string>
+    <string name="remove_from_goatstore_0210">Eliminar de GoatStore</string>
+    <string name="uninstall_from_device_644a">Desinstalar del dispositivo</string>
+    <string name="a_version_setting_needs_attentio_d2c6">A version setting was turned off automatically</string>
 </resources>

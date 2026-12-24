@@ -30,6 +30,12 @@ object RootShell {
         if (code != 0 || !out.contains("Success")) error(Loc.t("Install failed: %1\$s", out))
     }
 
+    /** Whether [pkg] has the activity the user is currently looking at. */
+    fun isInForeground(pkg: String): Boolean = runCatching {
+        run("dumpsys activity activities").second.lineSequence()
+            .any { ("ResumedActivity" in it || "topResumedActivity" in it) && " $pkg/" in it }
+    }.getOrDefault(false)
+
     fun uninstall(pkg: String): Result<Unit> = runCatching {
         val (code, out) = run("pm uninstall $pkg")
         if (code != 0) error(out)

@@ -58,6 +58,9 @@ fun GeneratedForm(
     }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         for (item in items) {
+            if (!item.isVisible(values)) continue
+            val label = item.labelWhen?.invoke(values) ?: item.label
+            val subtitle = item.subtitle?.invoke(values)
             when (item) {
                 is FormHeader -> {
                     HorizontalDivider(Modifier.padding(top = 8.dp))
@@ -69,7 +72,7 @@ fun GeneratedForm(
                     OutlinedTextField(
                         value = v,
                         onValueChange = { onChange(item.key, it) },
-                        label = { Text(tr(item.label) + if (item.required) " *" else "") },
+                        label = { Text(tr(label) + if (item.isRequired(values)) " *" else "") },
                         placeholder = item.hint?.let { { Text(tr(it)) } },
                         isError = err != null,
                         supportingText = err?.let { { Text(it) } },
@@ -83,7 +86,10 @@ fun GeneratedForm(
                     Modifier.fillMaxWidth().clickable(enabled = !item.disabled) { setSwitch(item.key, !ts.bool(item.key, item.value)) }.padding(vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(tr(item.label), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                    Column(Modifier.weight(1f)) {
+                        Text(tr(label), style = MaterialTheme.typography.bodyMedium)
+                        subtitle?.let { Subtitle(it) }
+                    }
                     Switch(checked = ts.bool(item.key, item.value), onCheckedChange = { setSwitch(item.key, it) }, enabled = !item.disabled)
                 }
                 is FormSubForm -> {
@@ -106,11 +112,18 @@ fun GeneratedForm(
                         Text(" Add")
                     }
                 }
-                is FormDropdown -> DropdownField(item.label, item.options, ts.str(item.key).ifEmpty { item.value }) { onChange(item.key, it) }
+                is FormDropdown -> {
+                    DropdownField(label, item.options, ts.str(item.key).ifEmpty { item.value }) { onChange(item.key, it) }
+                    subtitle?.let { Subtitle(it) }
+                }
             }
         }
     }
 }
+
+@Composable
+private fun Subtitle(text: String) =
+    Text(tr(text), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
 @Composable
 fun DropdownField(label: String, options: List<Pair<String, String>>, value: String, onSelect: (String) -> Unit) {

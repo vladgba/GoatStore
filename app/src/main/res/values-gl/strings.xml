@@ -502,4 +502,15 @@
         <item quantity="one">Demasiadas peticións (taxa limitada) - volver a intentar en %d minuto</item>
         <item quantity="other">Demasiadas peticións (taxa limitada) - volver a intentar en %d minutos</item>
     </plurals>
+    <string name="version_regex_283d">Extracción do texto da versión RegEx</string>
+    <string name="match_group_e33a">Buscar no grupo a usar para a extración por RegEX do texto da versión</string>
+    <string name="search_the_whole_page_d38d">Aplicar a expresión regular para extracción á páxina completa</string>
+    <string name="reconcile_with_installed_app_cccc">Compare with installed app</string>
+    <string name="reconcile_using_d221">Compare using</string>
+    <string name="request_header_689f">Solicitar cabeceira</string>
+    <string name="installed_version_comparison_is_8987">Version detection off</string>
+    <string name="couldn_t_compare_the_source_vers_1ef0">Couldn\'t match installed and source versions.</string>
+    <string name="remove_from_goatstore_0210">Retirar de GoatStore</string>
+    <string name="uninstall_from_device_644a">Desinstalar do dispositivo</string>
+    <string name="a_version_setting_needs_attentio_d2c6">A version setting was turned off automatically</string>
 </resources>

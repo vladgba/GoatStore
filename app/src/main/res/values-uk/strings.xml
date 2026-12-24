@@ -74,10 +74,10 @@
     <string name="follow_system_d8fe">Дотримуватися системи</string>
     <string name="light_9914">Світла</string>
     <string name="dark_a183">Темна</string>
-    <string name="standard_eb6d">Стандартний</string>
+    <string name="standard_eb6d">Стандартна</string>
     <string name="compact_b1fe">Compact</string>
-    <string name="vibrant_db0a">Vibrant</string>
-    <string name="expressive_c7e5">Expressive</string>
+    <string name="vibrant_db0a">Яскрава</string>
+    <string name="expressive_c7e5">Виразна</string>
     <string name="all_b1c9">Усе.</string>
     <string name="ascending_cf3f">За зростанням</string>
     <string name="group_by_be87">Групувати за</string>
@@ -88,7 +88,7 @@
     <string name="appearance_a1c5">Вигляд</string>
     <string name="theme_d721">Тема</string>
     <string name="app_list_density_4dce">App list density</string>
-    <string name="colour_scheme_8e62">Colour scheme</string>
+    <string name="colour_scheme_8e62">Колірна схема</string>
     <string name="export_installed_apps_only_49b6">Export installed apps only</string>
     <string name="include_subdomains_11a1">Include subdomains</string>
     <string name="language_4994">Мова</string>
@@ -502,4 +502,15 @@
         <item quantity="one">Забагато запитів (обмеження швидкості) - повторіть спробу через %d хвилину</item>
         <item quantity="other">Забагато запитів (обмеження швидкості) - повторіть спробу через %d хвилин</item>
     </plurals>
+    <string name="version_regex_283d">Регулярний вираз для вилучення рядка версії</string>
+    <string name="match_group_e33a">Група співпадінь для використання в регулярному виразі вилучення версії</string>
+    <string name="search_the_whole_page_d38d">Застосувати регулярний вираз вилучення версії до всієї сторінки</string>
+    <string name="reconcile_with_installed_app_cccc">Compare with installed app</string>
+    <string name="reconcile_using_d221">Compare using</string>
+    <string name="request_header_689f">Заголовок запиту</string>
+    <string name="installed_version_comparison_is_8987">Version detection off</string>
+    <string name="couldn_t_compare_the_source_vers_1ef0">Couldn\'t match installed and source versions.</string>
+    <string name="remove_from_goatstore_0210">Видалити з GoatStore</string>
+    <string name="uninstall_from_device_644a">Видалити з пристрою</string>
+    <string name="a_version_setting_needs_attentio_d2c6">A version setting was turned off automatically</string>
 </resources>

@@ -54,6 +54,7 @@ object SourceProvider {
 
     fun buildPlaceholderApp(source: AppSource, url: String, settings: Map<String, Any?>, overridden: Boolean): App {
         val std = source.standardizeUrl(url)
+        @Suppress("NAME_SHADOWING") val settings = VersionPlan.normalize(settings, source.versionCapabilities)
         return source.postProcessApp(
             App(
                 id = settings["appId"]?.toString()?.takeIf { it.isNotBlank() } ?: generateTempId(std, settings),
@@ -94,19 +95,22 @@ object SourceProvider {
         sourceIsOverridden: Boolean = false,
         inferAppIdIfOptional: Boolean = false,
     ): App {
-        val settings = rawSettings.toMutableMap()
+        val settings = VersionPlan.normalize(rawSettings, source.versionCapabilities).toMutableMap()
         if (trackOnlyOverride || source.enforceTrackOnly) settings["trackOnly"] = true
         val ts = TypedSettings(settings)
         val trackOnly = ts.bool("trackOnly")
         val std = source.standardizeUrl(url)
         var apk = source.getLatestApkDetailsWithContext(std, settings, currentApp)
         val gs = Settings.current
+        apk.settingsUpdates.forEach { (k, v) -> if (v == null) settings.remove(k) else settings[k] = v }
 
-        if (currentApp == null && !trackOnly) {
+        if ((currentApp == null || currentApp.hasPlaceholderApks) && !trackOnly) {
             val d = effectiveMinAgeDays(settings)
             if (isReleaseTooYoung(apk.releaseDate, d)) throw MinUpdateAgeError(d)
         }
-        if (!source.suppressStandardVersionExtraction) {
+        if (VersionPlan.sourceOf(source.versionCapabilities, settings) == VersionSource.RELEASE_DATE) {
+            apk = apk.copy(version = ((apk.releaseDate ?: throw NoReleaseDateError()) * 1000).toString())
+        } else if (!source.suppressStandardVersionExtraction) {
             val re = ts.str("versionExtractionRegEx")
             val extracted = if (re.isNotEmpty() || "versionExtractionRegEx" in source.excludeCommonSettingKeys) {
                 VersionService.extractVersion(re, ts.str("matchGroupToUse"), apk.version)
@@ -114,9 +118,6 @@ object SourceProvider {
                 runCatching { VersionService.extractVersion(gs.globalVersionExtractionRegEx, gs.globalMatchGroupToUse, apk.version) }.getOrNull()
             }
             if (extracted != null) apk = apk.copy(version = extracted)
-        }
-        if (ts.bool("releaseDateAsVersion") && apk.releaseDate != null) {
-            apk = apk.copy(version = (apk.releaseDate!! * 1000).toString())
         }
         if (ts.bool("detectionDateAsReleaseDate")) {
             val changed = currentApp == null || currentApp.latestVersion != apk.version
@@ -162,6 +163,7 @@ object SourceProvider {
                 newerReleasesFilteredOut = apk.newerReleasesFilteredOut,
                 updateHealthEnabled = currentApp?.updateHealthEnabled ?: true,
                 updateHealthDismissedVersion = currentApp?.updateHealthDismissedVersion,
+                skippedVersion = if (versionChanged) null else currentApp?.skippedVersion,
                 iconUrl = apk.iconUrl ?: currentApp?.iconUrl,
                 addedAt = currentApp?.addedAt ?: System.currentTimeMillis(),
             ),

@@ -148,10 +148,18 @@ object VersionService {
 
     fun installedMatchesRemote(installed: String, remote: String): Boolean {
         val pi = analyze(installed); val pr = analyze(remote)
-        if (pi.core.isEmpty() || pr.core.isEmpty() || pi.core != pr.core) return false
+        if (pi.core.isEmpty() || pr.core.isEmpty()) return false
+        if (pi.core != pr.core && pi.core != withoutChannelLabel(pr.core)) return false
         if (!pi.packaging.containsAll(pr.packaging)) return false
         if (pr.metadata.isNotEmpty() && pi.metadata != pr.metadata) return false
         return true
+    }
+
+    /** Drops a channel name before the version number: the APK of tag "beta-1.81" reports "1.81". */
+    private fun withoutChannelLabel(core: List<String>): List<String> {
+        val rest = core.dropWhile { it in preQualifiers }
+        val number = if (rest.size < core.size && rest.size > 1 && rest[0] == "v") rest.drop(1) else rest
+        return if (rest.size == core.size || number.firstOrNull()?.all(Char::isDigit) != true) core else number
     }
 
     fun isPreReleaseMajorMatch(tag: String, installed: String): Boolean {
@@ -210,9 +218,12 @@ object VersionService {
         return if (changed) current else null
     }
 
+    /** Whether the latest version would be offered as an update if it was not skipped. */
+    fun canSkip(app: App, hideDowngrades: Boolean) = !app.trackOnly && isUpdateable(app.copy(skippedVersion = null), hideDowngrades)
+
     fun isUpdateable(app: App, hideDowngrades: Boolean): Boolean {
         val installed = app.installedVersion ?: return false
-        if (installed == app.latestVersion) return false
+        if (installed == app.latestVersion || app.isLatestSkipped) return false
         if (!app.isVersionPseudo && installedMatchesRemote(installed, app.latestVersion)) return false
         if (app.trackOnly && app.settings.bool("trackOnlyNoUpdateBadge")) return false
         if (!hideDowngrades || app.isVersionPseudo) return true

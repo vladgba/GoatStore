@@ -32,7 +32,10 @@ fun Context.tr(english: String): String {
     val md = java.security.MessageDigest.getInstance("MD5").digest(english.toByteArray())
     val suffix = md.take(2).joinToString("") { "%02x".format(it) }
     val id2 = resources.getIdentifier(base + "_" + suffix, "string", packageName)
-    return if (id2 != 0) resources.getString(id2) else english
+    if (id2 != 0) return resources.getString(id2)
+    // Long texts are stored under the shorter name that core/ uses.
+    val id3 = resources.getIdentifier(x.vladgba.goatstore.core.Loc.resName(english), "string", packageName)
+    return if (id3 != 0) resources.getString(id3) else english
 }
 
 @Composable

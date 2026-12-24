@@ -19,8 +19,11 @@ class InvalidUrlError(sourceName: String) : ObtainiumError(Loc.t("Not a valid %1
 class UnsupportedUrlError(url: String) : ObtainiumError(Loc.t("URL not supported: %1\$s", url))
 class NoReleasesError(val note: String? = null) : ObtainiumError(Loc.t("Could not find a suitable release") + if (note.isNullOrEmpty()) "" else ": $note")
 class NoApkError : ObtainiumError(Loc.t("Could not find a suitable APK"))
-class NoVersionError : ObtainiumError(Loc.t("Could not determine release version"))
+class NoVersionError(message: String = Loc.t("Could not determine release version")) : ObtainiumError(message)
+class NoReleaseDateError : ObtainiumError(Loc.t("Version source is Release date, but no release date was found. Configure Release date extraction or choose another Version source."))
 class RateLimitError(val minutes: Int) : ObtainiumError(Loc.plural("tooManyRequestsTryAgainInMinutes", minutes))
+/** A background update waits because the app is being used; it is tried again at the next check. */
+class UpdateHeldError(app: String) : ObtainiumError(Loc.t("%1\$s is in use, the update will be tried again later", app))
 class DowngradeError : ObtainiumError(Loc.t("Cannot install an older version of an app"))
 class IdChangedError(val newId: String) : ObtainiumError(Loc.t("Downloaded package ID does not match existing app ID (%1\$s)", newId))
 class MinUpdateAgeError(days: Int) : ObtainiumError(Loc.t("Latest release is younger than the minimum update age of %1\$s", Loc.plural("day", days)))

@@ -11,10 +11,10 @@ class Farsroid : AppSource() {
     override var hosts = listOf("farsroid.com")
     override val name = "Farsroid"
     override val id = "Farsroid"
+    override val supportsReleaseTitleVersionSource = true
     override val appSettingItems: List<FormItem> = listOf(
         FormHeader("Release selection"),
         FormSwitch("useFirstApkOfVersion", "Use first APK of version", value = true),
-        FormSwitch("releaseTitleAsVersion", "Use release title as version", value = false),
     )
 
     override fun sourceSpecificStandardizeUrl(url: String, forSelection: Boolean) =
@@ -39,7 +39,7 @@ class Farsroid : AppSource() {
         if (links.isEmpty()) throw NoApkError()
         if (s.bool("autoApkFilterByArch")) links = ApkFilter.filterByArch(links)
         if (s.bool("useFirstApkOfVersion")) links = listOf(links.firstOrNull { it.first.lowercase().contains(version.lowercase()) } ?: links.first())
-        if (s.bool("releaseTitleAsVersion")) {
+        if (VersionPlan.sourceOf(versionCapabilities, settings) == VersionSource.RELEASE_TITLE) {
             if (links.size != 1) throw NoVersionError()
             version = links.single().first
         }

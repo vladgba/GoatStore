@@ -1,5 +1,6 @@
 package x.vladgba.goatstore
 
+import x.vladgba.goatstore.core.defaultValues
 import x.vladgba.goatstore.core.Loc
 import x.vladgba.goatstore.R
 import androidx.compose.ui.res.stringResource
@@ -72,6 +73,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Row
 import x.vladgba.goatstore.core.App
+import x.vladgba.goatstore.core.AppFont
 import x.vladgba.goatstore.core.AppsRepository
 import x.vladgba.goatstore.core.Settings
 import x.vladgba.goatstore.core.SourceProvider
@@ -165,7 +167,11 @@ private fun Root(repo: AppsRepository, activity: MainActivity) {
         c
     }
     val typography = remember(themeTick) {
-        val family = if (s.useSystemFont) FontFamily.Default else FontFamily(androidx.compose.ui.text.font.Font(R.font.montserrat_regular))
+        val family = when (s.appFont) {
+            AppFont.MONTSERRAT -> FontFamily(androidx.compose.ui.text.font.Font(R.font.montserrat_regular))
+            AppFont.DEFAULT -> FontFamily.Default
+            AppFont.DETECTED_SYSTEM -> deviceFontFamily()
+        }
         val base = Typography()
         Typography(
             displayLarge = base.displayLarge.copy(fontFamily = family), displayMedium = base.displayMedium.copy(fontFamily = family), displaySmall = base.displaySmall.copy(fontFamily = family),
@@ -176,6 +182,15 @@ private fun Root(repo: AppsRepository, activity: MainActivity) {
         )
     }
     MaterialTheme(colorScheme = scheme, typography = typography) { Main(repo, activity, themeTick) { themeTick++ } }
+}
+
+/** The font the phone's own interface uses; falls back to Android's default. */
+private fun deviceFontFamily(): FontFamily {
+    val res = android.content.res.Resources.getSystem()
+    val id = res.getIdentifier("config_bodyFontFamily", "string", "android")
+    val name = if (id != 0) res.getString(id) else ""
+    if (name.isBlank()) return FontFamily.Default
+    return FontFamily(android.graphics.Typeface.create(name, android.graphics.Typeface.NORMAL))
 }
 
 /** Builds a scheme from the seed colour. Vibrant boosts saturation, Expressive shifts secondary and tertiary hues. */
@@ -193,8 +208,29 @@ private fun seededScheme(seed: Color, dark: Boolean, mode: ColourSchemeMode): Co
     return when (mode) {
         ColourSchemeMode.EXPRESSIVE -> base.copy(secondary = shift(primary, 40f, null, null), tertiary = shift(primary, -70f, null, null))
         ColourSchemeMode.VIBRANT -> base.copy(secondary = shift(primary, 20f, null, null), tertiary = shift(primary, 120f, null, null))
+        ColourSchemeMode.MONOCHROME -> monochrome(if (dark) darkColorScheme() else lightColorScheme(), dark)
         else -> base
     }
+}
+
+/** Removes the hue from every role; errors keep their colour so that problems stay visible. */
+private fun monochrome(c: ColorScheme, dark: Boolean): ColorScheme {
+    fun g(x: Color) = androidx.core.graphics.ColorUtils.calculateLuminance(x.toArgb()).let { y ->
+        val v = if (y <= 0.0031308) 12.92 * y else 1.055 * Math.pow(y, 1 / 2.4) - 0.055
+        Color(v.toFloat(), v.toFloat(), v.toFloat())
+    }
+    val strong = if (dark) Color.White else Color.Black
+    val onStrong = if (dark) Color.Black else Color.White
+    return c.copy(
+        primary = strong, onPrimary = onStrong, primaryContainer = g(c.primaryContainer), onPrimaryContainer = g(c.onPrimaryContainer), inversePrimary = g(c.inversePrimary),
+        secondary = g(c.secondary), onSecondary = g(c.onSecondary), secondaryContainer = g(c.secondaryContainer), onSecondaryContainer = g(c.onSecondaryContainer),
+        tertiary = g(c.tertiary), onTertiary = g(c.onTertiary), tertiaryContainer = g(c.tertiaryContainer), onTertiaryContainer = g(c.onTertiaryContainer),
+        background = if (dark) g(c.background) else Color.White, onBackground = strong, surface = if (dark) g(c.surface) else Color.White, onSurface = strong,
+        surfaceVariant = g(c.surfaceVariant), onSurfaceVariant = g(c.onSurfaceVariant), surfaceTint = g(c.surfaceTint),
+        inverseSurface = g(c.inverseSurface), inverseOnSurface = g(c.inverseOnSurface), outline = g(c.outline), outlineVariant = g(c.outlineVariant),
+        surfaceBright = g(c.surfaceBright), surfaceDim = g(c.surfaceDim), surfaceContainer = g(c.surfaceContainer), surfaceContainerHigh = g(c.surfaceContainerHigh),
+        surfaceContainerHighest = g(c.surfaceContainerHighest), surfaceContainerLow = g(c.surfaceContainerLow), surfaceContainerLowest = g(c.surfaceContainerLowest),
+    )
 }
 
 @Composable
@@ -231,7 +267,7 @@ private fun Main(repo: AppsRepository, activity: MainActivity, themeTick: Int, o
                 val o = JSONObject(t)
                 val settings = o.opt("additionalSettings").let { if (it is String) jsonToMap(JSONObject(it)) else if (it is JSONObject) jsonToMap(it) else emptyMap() }
                 val src = SourceProvider.getSource(o.getString("url"), o.optString("overrideSource").takeIf { it.isNotEmpty() && it != "null" })
-                val app = withContext(Dispatchers.IO) { SourceProvider.getApp(src, o.getString("url"), src.allAppSettingItems.filter { it.key.isNotEmpty() }.associate { it.key to it.defaultValue() } + settings, sourceIsOverridden = src.hostChanged) }
+                val app = withContext(Dispatchers.IO) { SourceProvider.getApp(src, o.getString("url"), src.allAppSettingItems.defaultValues() + settings, sourceIsOverridden = src.hostChanged) }
                 repo.saveApps(listOf(app)); toast(Loc.t("Added %1\$s", app.finalName)); detail = app.id
             }
         }.onFailure { toast(Loc.t("Could not import: %1\$s", it.message)) }
@@ -248,7 +284,7 @@ private fun Main(repo: AppsRepository, activity: MainActivity, themeTick: Int, o
             runCatching {
                 withContext(Dispatchers.IO) {
                     val src = SourceProvider.getSource(url, ovr)
-                    val st = src.allAppSettingItems.filter { it.key.isNotEmpty() }.associate { it.key to it.defaultValue() } + ("appIdOrName" to item.packageName)
+                    val st = src.allAppSettingItems.defaultValues() + ("appIdOrName" to item.packageName)
                     SourceProvider.getApp(src, url, st, sourceIsOverridden = ovr != null).copy(id = item.packageName, iconUrl = item.iconUrl)
                 }
             }.onSuccess { app: App ->

@@ -22,6 +22,7 @@ class GitLab : AppSource() {
     override var hosts = listOf("gitlab.com")
     override val name = "GitLab"
     override val id = "GitLab"
+    override val versionSourceStandardLabel = "release tag"
     override val canSearch = true
     override val showReleaseDateAsVersionToggle = true
     override val sourceConfigItems: List<FormItem> = listOf(FormText("gitlab-creds", "GitLab personal access token", password = true))
@@ -117,6 +118,8 @@ class Codeberg : AppSource() {
     override var hosts = listOf("codeberg.org")
     override val name = "Forgejo (Codeberg)"
     override val id = "Codeberg"
+    override val supportsReleaseTitleVersionSource = true
+    override val versionSourceStandardLabel = "release tag"
     override val appIdInferIsOptional = true
     override val showReleaseDateAsVersionToggle = true
     override val allowIncludeZips = true

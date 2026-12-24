@@ -15,12 +15,15 @@ import android.os.Process
 import com.rosan.dhizuku.api.Dhizuku
 import com.rosan.dhizuku.api.DhizukuRequestPermissionListener
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.lsposed.hiddenapibypass.HiddenApiBypass
 import rikka.shizuku.Shizuku
 import rikka.shizuku.ShizukuBinderWrapper
 import rikka.shizuku.SystemServiceHelper
+import x.vladgba.goatstore.core.UpdateHeldError
 import x.vladgba.goatstore.core.InstallerMode as InstallMethod
 import java.io.File
 import java.io.FileInputStream
@@ -150,6 +153,7 @@ object SilentInstaller {
         zippedApkFilterRegEx: String = "",
         pretendToBeGooglePlay: Boolean = false,
         installerPackageOverride: String? = null,
+        backgroundUpdateOf: String? = null,
     ): Result<Unit> = withContext(Dispatchers.IO) {
         val appContext = context.applicationContext
         val tempDir = File(appContext.cacheDir, "splits_${System.currentTimeMillis()}")
@@ -162,7 +166,7 @@ object SilentInstaller {
             when (method) {
                 InstallMethod.ROOT -> RootShell.installApks(apkFiles)
                 InstallMethod.EXTERNAL -> ExternalInstaller.launch(appContext, apkFiles.first())
-                else -> installApkFiles(appContext, apkFiles, method, pretendToBeGooglePlay, installerPackageOverride)
+                else -> installApkFiles(appContext, apkFiles, method, pretendToBeGooglePlay, installerPackageOverride, backgroundUpdateOf)
             }
         } catch (t: Throwable) {
             Result.failure(t)
@@ -171,12 +175,63 @@ object SilentInstaller {
         }
     }
 
+    private const val STALE_COMMITTED_MS = 10 * 60_000L
+    private const val STALE_OPEN_MS = 24 * 60 * 60_000L
+    private const val HOLD_TIMEOUT_MS = 60_000L
+
+    /** Abandons install sessions left behind by interrupted installs; Android refuses new ones once 50 are open. */
+    fun abandonStaleSessions(context: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        val installer = context.packageManager.packageInstaller
+        val now = System.currentTimeMillis()
+        runCatching {
+            for (s in installer.mySessions) {
+                if (now - s.createdMillis >= if (s.isCommitted) STALE_COMMITTED_MS else STALE_OPEN_MS) runCatching { installer.abandonSession(s.sessionId) }
+            }
+        }
+    }
+
+    /**
+     * Waits briefly until [pkg] is not being used (visible, playing or recording audio, using the network).
+     * Returns false when it is still in use. Android only answers this to the app's installer of record;
+     * in every other case the update goes ahead as before.
+     */
+    private suspend fun waitUntilUnused(context: Context, installer: PackageInstaller, pkg: String): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return true
+        val deadline = System.currentTimeMillis() + HOLD_TIMEOUT_MS
+        while (true) {
+            val free = withTimeoutOrNull(10_000) {
+                suspendCancellableCoroutine<Boolean> { cont ->
+                    try {
+                        installer.checkInstallConstraints(listOf(pkg), PackageInstaller.InstallConstraints.GENTLE_UPDATE, context.mainExecutor) { r ->
+                            if (cont.isActive) cont.resume(r.areAllConstraintsSatisfied())
+                        }
+                    } catch (_: Throwable) {
+                        if (cont.isActive) cont.resume(true)
+                    }
+                }
+            } ?: true
+            if (free) return true
+            if (System.currentTimeMillis() >= deadline) return false
+            delay(10_000)
+        }
+    }
+
+    /** Whether [pkg] stays in use for the whole wait, so that a background update of it should be postponed. */
+    suspend fun isInUse(context: Context, method: InstallMethod, pkg: String): Boolean = when (method) {
+        InstallMethod.ROOT -> withContext(Dispatchers.IO) { RootShell.isInForeground(pkg) }
+        InstallMethod.EXTERNAL -> false
+        else -> !(runCatching { createWrappedPackageInstaller(context.applicationContext, method) }.getOrNull()?.let { waitUntilUnused(context.applicationContext, it, pkg) } ?: true)
+    }
+
+    /** [backgroundUpdateOf] is the package being updated without the user present, or null for a normal install. */
     suspend fun installApkFiles(
         context: Context,
         apkFiles: List<File>,
         method: InstallMethod,
         pretendToBeGooglePlay: Boolean = false,
         installerPackageOverride: String? = null,
+        backgroundUpdateOf: String? = null,
     ): Result<Unit> = withContext(Dispatchers.IO) {
         val appContext = context.applicationContext
         try {
@@ -189,6 +244,9 @@ object SilentInstaller {
                 )
             }
             val packageInstaller = createWrappedPackageInstaller(appContext, method)
+            if (backgroundUpdateOf != null && !waitUntilUnused(appContext, packageInstaller, backgroundUpdateOf)) {
+                return@withContext Result.failure(UpdateHeldError(backgroundUpdateOf))
+            }
             val params = PackageInstaller.SessionParams(
                 PackageInstaller.SessionParams.MODE_FULL_INSTALL,
             ).apply {
@@ -205,35 +263,40 @@ object SilentInstaller {
                 }
             }
             val sessionId = packageInstaller.createSession(params)
-            val session = packageInstaller.openSession(sessionId)
-            if (method != InstallMethod.SYSTEM) {
-                val mSessionField = PackageInstaller.Session::class.java
-                    .getDeclaredField("mSession")
-                    .apply { isAccessible = true }
-                val originalISession = mSessionField.get(session) as IInterface
-                val wrappedSessionBinder = if (method == InstallMethod.DHIZUKU) {
-                    Dhizuku.binderWrapper(originalISession.asBinder())
-                } else {
-                    ShizukuBinderWrapper(originalISession.asBinder())
-                }
-                val iSessionStub = Class.forName("android.content.pm.IPackageInstallerSession\$Stub")
-                val wrappedISession = iSessionStub
-                    .getMethod("asInterface", IBinder::class.java)
-                    .invoke(null, wrappedSessionBinder)
-                mSessionField.set(session, wrappedISession)
-            }
+            var finished = false
             try {
-                for (apk in apkFiles) {
-                    session.openWrite(apk.name, 0, apk.length()).use { out ->
-                        FileInputStream(apk).use { input ->
-                            input.copyTo(out)
-                        }
-                        session.fsync(out)
+                val session = packageInstaller.openSession(sessionId)
+                if (method != InstallMethod.SYSTEM) {
+                    val mSessionField = PackageInstaller.Session::class.java
+                        .getDeclaredField("mSession")
+                        .apply { isAccessible = true }
+                    val originalISession = mSessionField.get(session) as IInterface
+                    val wrappedSessionBinder = if (method == InstallMethod.DHIZUKU) {
+                        Dhizuku.binderWrapper(originalISession.asBinder())
+                    } else {
+                        ShizukuBinderWrapper(originalISession.asBinder())
                     }
+                    val iSessionStub = Class.forName("android.content.pm.IPackageInstallerSession\$Stub")
+                    val wrappedISession = iSessionStub
+                        .getMethod("asInterface", IBinder::class.java)
+                        .invoke(null, wrappedSessionBinder)
+                    mSessionField.set(session, wrappedISession)
                 }
-                commitAndWait(appContext, session, sessionId)
+                try {
+                    for (apk in apkFiles) {
+                        session.openWrite(apk.name, 0, apk.length()).use { out ->
+                            FileInputStream(apk).use { input ->
+                                input.copyTo(out)
+                            }
+                            session.fsync(out)
+                        }
+                    }
+                    commitAndWait(appContext, session, sessionId, allowPrompt = backgroundUpdateOf == null).also { finished = it.isSuccess }
+                } finally {
+                    runCatching { session.close() }
+                }
             } finally {
-                runCatching { session.close() }
+                if (!finished) runCatching { packageInstaller.abandonSession(sessionId) }
             }
         } catch (t: Throwable) {
             Result.failure(t)
@@ -264,6 +327,7 @@ object SilentInstaller {
         appContext: Context,
         session: PackageInstaller.Session,
         sessionId: Int,
+        allowPrompt: Boolean,
     ): Result<Unit> = suspendCancellableCoroutine { cont ->
         val action = "$ACTION_PREFIX$sessionId"
         val receiver = object : BroadcastReceiver() {
@@ -273,7 +337,7 @@ object SilentInstaller {
                     PackageInstaller.EXTRA_STATUS,
                     PackageInstaller.STATUS_FAILURE,
                 )
-                if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+                if (status == PackageInstaller.STATUS_PENDING_USER_ACTION && allowPrompt) {
                     val confirmIntent =
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                             intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
@@ -289,7 +353,9 @@ object SilentInstaller {
                 }
                 runCatching { appContext.unregisterReceiver(this) }
                 if (!cont.isActive) return
-                if (status == PackageInstaller.STATUS_SUCCESS) {
+                if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+                    cont.resume(Result.failure(IllegalStateException(Loc.t("Android asks for confirmation, so this update can't be installed in the background"))))
+                } else if (status == PackageInstaller.STATUS_SUCCESS) {
                     cont.resume(Result.success(Unit))
                 } else {
                     val msg = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)

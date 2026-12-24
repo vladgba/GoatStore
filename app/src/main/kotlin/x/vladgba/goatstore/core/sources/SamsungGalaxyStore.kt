@@ -20,6 +20,7 @@ class SamsungGalaxyStore : AppSource() {
     override var hosts = listOf("galaxystore.samsung.com", "apps.samsung.com", "apps.samsung.cn", "galaxyappstore.com", "apps.galaxyappstore.com")
     override val name = "Samsung Galaxy Store"
     override val id = "SamsungGalaxyStore"
+    override val nativeVersionCodeMatching = true
     override val inferAppIdFromUrlPath = false
     override val showReleaseDateAsVersionToggle = true
     override val changeLogIfAnyIsMarkDown = false
@@ -304,7 +305,7 @@ class SamsungGalaxyStore : AppSource() {
             size <= 0 || (metaSize != null && size != metaSize)) throw unexpected
         val apkUrl = downloadUri(grant["downLoadURI"] ?: "", linked)
         return withStoreDetails(
-            APKDetails(if (TypedSettings(settings).bool("useVersionCodeAsOSVersion")) versionCode.toString() else version,
+            APKDetails(if (VersionPlan.usesVersionCode(settings)) versionCode.toString() else version,
                 listOf("$pkg.apk" to apkUrl), storeNames(md, pkg)),
             pkg, productId, version, versionCode, size, device, identity, settings, endpoint)
     }
@@ -384,7 +385,7 @@ class SamsungGalaxyStore : AppSource() {
         val size = f["contentSize"]?.toLongOrNull() ?: 0L
         if (f["appId"] != pkg || !Regex("^\\d{1,30}$").matches(productId) || version.isEmpty() || versionCode <= 0 || size <= 0) throw unexpected
         val apkUrl = downloadUri(f["downloadURI"] ?: "")
-        val result = APKDetails(if (TypedSettings(settings).bool("useVersionCodeAsOSVersion")) versionCode.toString() else version,
+        val result = APKDetails(if (VersionPlan.usesVersionCode(settings)) versionCode.toString() else version,
             listOf("$pkg.apk" to apkUrl), storeNames(f, pkg))
         val identity = newIdentity()
         val endpoint = try { discoverEndpoint(device, identity, settings) } catch (e: RateLimitError) { return result }

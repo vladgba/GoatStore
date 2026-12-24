@@ -502,4 +502,15 @@
         <item quantity="one">Quá nhiều yêu cầu (tốc độ giới hạn) - hãy thử lại sau %d phút</item>
         <item quantity="other">Quá nhiều yêu cầu (tốc độ giới hạn) - hãy thử lại sau %d phút</item>
     </plurals>
+    <string name="version_regex_283d">Trích xuất phiên bản RegEx</string>
+    <string name="match_group_e33a">Nhóm đối sánh để sử dụng cho Regex trích xuất phiên bản</string>
+    <string name="search_the_whole_page_d38d">Áp dụng Regex trích xuất phiên bản cho toàn bộ trang</string>
+    <string name="reconcile_with_installed_app_cccc">Compare with installed app</string>
+    <string name="reconcile_using_d221">Compare using</string>
+    <string name="request_header_689f">Tiêu đề yêu cầu</string>
+    <string name="installed_version_comparison_is_8987">Version detection off</string>
+    <string name="couldn_t_compare_the_source_vers_1ef0">Couldn\'t match installed and source versions.</string>
+    <string name="remove_from_goatstore_0210">Loại khỏi GoatStore</string>
+    <string name="uninstall_from_device_644a">Gỡ cài đặt khỏi thiết bị</string>
+    <string name="a_version_setting_needs_attentio_d2c6">A version setting was turned off automatically</string>
 </resources>

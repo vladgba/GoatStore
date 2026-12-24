@@ -8,6 +8,8 @@ import java.net.URI
 class Gitea : AppSource() {
     override val name = "Gitea"
     override val id = "Gitea"
+    override val supportsReleaseTitleVersionSource = true
+    override val versionSourceStandardLabel = "release tag"
     override var hosts: List<String> = listOf("gitea.com")
     override val canSearch = true
     override val showReleaseDateAsVersionToggle = true

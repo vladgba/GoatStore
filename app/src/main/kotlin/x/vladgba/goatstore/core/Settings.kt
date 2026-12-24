@@ -17,7 +17,9 @@ enum class ThemeMode(val label: String) { SYSTEM("Follow system"), LIGHT("Light"
 enum class SortColumn(val label: String) { ADDED("Date added"), NAME_AUTHOR("Name, then author"), AUTHOR_NAME("Author, then name"), RELEASE_DATE("Release date") }
 enum class BgGuardMode(val label: String) { NOTHING("No restriction"), CHECKS_ONLY("Only checks"), CHECKS_AND_UPDATES("Checks and updates") }
 enum class AppListDensity(val label: String) { STANDARD("Standard"), COMPACT("Compact"), DENSE("Dense") }
-enum class ColourSchemeMode(val label: String) { STANDARD("Standard"), VIBRANT("Vibrant"), EXPRESSIVE("Expressive"), MATERIAL_YOU("Material You") }
+enum class ColourSchemeMode(val label: String) { STANDARD("Standard"), VIBRANT("Vibrant"), EXPRESSIVE("Expressive"), MATERIAL_YOU("Material You"), MONOCHROME("Monochrome") }
+enum class AppFont(val key: String, val label: String) { MONTSERRAT("montserrat", "Montserrat"), DETECTED_SYSTEM("detectedSystem", "Detected system font"), DEFAULT("flutterDefault", "Android default") }
+enum class VerificationShareMode(val key: String, val label: String) { VERIFIED_APPS("verifiedApps", "Verified Apps (if available)"), ANY_APP("anyApp", "Any app (via share sheet)"), NONE("none", "None") }
 enum class ActionBannerMode(val label: String) { ALL("All"), UPDATES_ONLY("Updates only"), NONE("None") }
 
 /**
@@ -45,10 +47,26 @@ class Settings private constructor(ctx: Context) {
         get() = e("theme", ThemeMode.SYSTEM)
         set(v) = putS("theme", v.name)
     var useBlackTheme by bool("useBlackTheme", false)
-    var useSystemFont by bool("useSystemFont", false)
+    var appFont: AppFont
+        get() = AppFont.entries.firstOrNull { it.key == s("appFont", "") } ?: if (b("useSystemFont", false)) AppFont.DETECTED_SYSTEM else AppFont.MONTSERRAT
+        set(v) = putS("appFont", v.key)
     var highlightTouchTargets by bool("highlightTouchTargets", false)
     var alwaysUsePhoneLayout by bool("alwaysUsePhoneLayout", false)
-    var beforeNewInstallsShareToAppVerifier by bool("beforeNewInstallsShareToAppVerifier", true)
+    var verificationShareMode: VerificationShareMode
+        get() = VerificationShareMode.entries.firstOrNull { it.key == s("verificationShareMode", "") }
+            ?: if (b("beforeNewInstallsShareToAppVerifier", true)) VerificationShareMode.VERIFIED_APPS else VerificationShareMode.NONE
+        set(v) = putS("verificationShareMode", v.key)
+
+    /** Runs once: people who used the old AppVerifier keep sharing with it, now through the share sheet. */
+    fun migrateLegacyVerifier(legacyVerifierInstalled: () -> Boolean) {
+        if (b("legacyVerifierCheckDone", false)) return
+        if (welcomeShown && "verificationShareMode" !in prefs && verificationShareMode != VerificationShareMode.NONE && legacyVerifierInstalled()) {
+            verificationShareMode = VerificationShareMode.ANY_APP
+        }
+        putB("legacyVerifierCheckDone", true)
+    }
+    var removeDialogRemoveEntryDefault by bool("removeDialogRemoveEntryDefault", true)
+    var removeDialogUninstallDefault by bool("removeDialogUninstallDefault", false)
     var useAndroidCertStore by bool("useAndroidCertStore", true)
     var googleVerificationWarningShown by bool("googleVerificationWarningShown", false)
     var dclWarningShown by bool("dclWarningShown", false)
@@ -117,6 +135,9 @@ class Settings private constructor(ctx: Context) {
     var updateHealthFailedChecksCount by int("updateHealthFailedChecksCount", 0)
     var updateHealthFilteredReleasesCount by int("updateHealthFilteredReleasesCount", 0)
     var updateHealthArchivedEnabled by bool("updateHealthArchivedEnabled", true)
+    var updateHealthMissingCertHashEnabled by bool("updateHealthMissingCertHashEnabled", false)
+    var updateHealthMultipleApksEnabled by bool("updateHealthMultipleApksEnabled", false)
+    var updateHealthHideNonInstalled by bool("updateHealthHideNonInstalled", false)
     var showUpdateHealthIndicator by bool("showUpdateHealthIndicator", true)
     var welcomeShown by bool("welcomeShown", false)
     var searchDeselected by str("searchDeselected", "")
@@ -188,6 +209,8 @@ enum class UpdateHealthReason(val label: String) {
     FAILED_CHECKS("Update checks keep failing"),
     ARCHIVED("Source repository is archived"),
     FILTERED_RELEASES("Newer releases are being filtered out"),
+    MISSING_CERT_HASH("No expected signing certificate hash is set"),
+    MULTIPLE_APKS("More than one APK is left after the filters, so background updates may pick the wrong one"),
 }
 
 object UpdateHealth {
@@ -215,23 +238,33 @@ object UpdateHealth {
         threshold(a["updateHealthFailedChecks"], s.updateHealthFailedChecksCount)?.let { c ->
             if (app.consecutiveFailedChecks >= c) out += UpdateHealthReason.FAILED_CHECKS
         }
-        val arch = when (a["updateHealthArchived"]) { "off" -> false; "on" -> true; else -> s.updateHealthArchivedEnabled }
-        if (arch && app.isArchived == true) out += UpdateHealthReason.ARCHIVED
+        fun enabled(key: String, global: Boolean) = when (a[key]) { "off" -> false; "on" -> true; else -> global }
+        if (enabled("updateHealthArchived", s.updateHealthArchivedEnabled) && app.isArchived == true) out += UpdateHealthReason.ARCHIVED
         threshold(a["updateHealthFilteredReleases"], s.updateHealthFilteredReleasesCount)?.let { c ->
             if ((app.newerReleasesFilteredOut ?: -1) >= c) out += UpdateHealthReason.FILTERED_RELEASES
+        }
+        if (!app.trackOnly) {
+            if (enabled("updateHealthMissingCertHash", s.updateHealthMissingCertHashEnabled) && app.settings.str("allowedSigningCertHashes").isBlank()) out += UpdateHealthReason.MISSING_CERT_HASH
+            if (enabled("updateHealthMultipleApks", s.updateHealthMultipleApksEnabled) && app.apkUrls.count { it.second != "placeholder" } > 1) out += UpdateHealthReason.MULTIPLE_APKS
         }
         return out
     }
 
+    /** Not-installed apps can be left out of the Update health page. */
+    fun isHidden(app: App, s: Settings) = s.updateHealthHideNonInstalled && app.installedVersion == null
+
     fun formItems(): List<FormItem> {
+        val onOff = listOf("" to "Use global default", "on" to "On", "off" to "Off")
         val days = listOf("" to "Use global default", "off" to "Off") + listOf(30, 60, 90, 180, 365, 730).map { it.toString() to Loc.plural("day", it) }
         val counts = listOf("" to "Use global default", "off" to "Off") + listOf(1, 2, 3, 5, 8, 10, 15, 20).map { it.toString() to "$it" }
         return listOf(
             FormDropdown("updateHealthStaleRelease", "Warn when the latest release is older than", days, ""),
             FormDropdown("updateHealthStaleVersion", "Warn when the version has not changed for", days, ""),
             FormDropdown("updateHealthFailedChecks", "Warn after consecutive failed checks", counts, ""),
-            FormDropdown("updateHealthArchived", "Warn when the repository is archived", listOf("" to "Use global default", "on" to "On", "off" to "Off"), ""),
+            FormDropdown("updateHealthArchived", "Warn when the repository is archived", onOff, ""),
             FormDropdown("updateHealthFilteredReleases", "Warn when newer releases are filtered out", counts, ""),
+            FormDropdown("updateHealthMissingCertHash", "Update health - no expected certificate hash", onOff, ""),
+            FormDropdown("updateHealthMultipleApks", "Update health - more than one APK", onOff, ""),
         )
     }
 }

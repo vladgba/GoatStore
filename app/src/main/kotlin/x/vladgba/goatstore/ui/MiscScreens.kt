@@ -1,5 +1,6 @@
 package x.vladgba.goatstore.ui
 
+import x.vladgba.goatstore.core.defaultValues
 import x.vladgba.goatstore.core.Loc
 import x.vladgba.goatstore.R
 import androidx.compose.ui.res.stringResource
@@ -99,7 +100,7 @@ fun InstalledImportScreen(repo: AppsRepository, onBack: () -> Unit, toast: (Stri
                         val c = d.candidates[choice[d.packageName]!!]
                         runCatching {
                             val src = SourceProvider.getSource(c.sourceUrl, c.overrideSource)
-                            val settings = src.allAppSettingItems.filter { it.key.isNotEmpty() }.associate { it.key to it.defaultValue() } + ("appId" to d.packageName)
+                            val settings = src.allAppSettingItems.defaultValues() + ("appId" to d.packageName)
                             SourceProvider.getApp(src, c.sourceUrl, settings, sourceIsOverridden = c.overrideSource != null).copy(id = d.packageName)
                         }.onSuccess { repo.saveApps(listOf(it)); ok++ }.onFailure { fail++; Logs.error("${d.appName}: ${it.message}") }
                     }
