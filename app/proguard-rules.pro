@@ -1,0 +1,10 @@
+-keep class com.rosan.dhizuku.** { *; }
+-keep class rikka.shizuku.** { *; }
+-keep class com.aurora.** { *; }
+-keep class x.vladgba.goatstore.model.** { *; }
+-keep class androidx.work.impl.WorkDatabase_Impl { *; }
+-keep class * extends androidx.room.RoomDatabase { <init>(); }
+-keep class androidx.startup.** { *; }
+-dontwarn android.content.pm.IPackageInstaller**
+-dontwarn android.content.pm.IPackageManager**
+-dontwarn android.app.ActivityThread
